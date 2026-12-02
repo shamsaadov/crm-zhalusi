@@ -539,13 +539,16 @@ body {
 /* Разделитель дня в журналах */
 .ues-table tbody tr.ues-day-row td {
   height: auto;
-  padding: 10px 10px 5px;
-  background: var(--ues-bg);
-  border-bottom: 1px solid var(--ues-border-strong);
+  padding: 3px 10px;
+  background: var(--ues-surface-soft);
+  border-top: 1px solid var(--ues-border);
+  border-bottom: 1px solid var(--ues-border);
 }
-.ues-table tbody tr.ues-day-row:hover td { background: var(--ues-bg); }
-.ues-day-title { font-size: 12.5px; font-weight: 720; color: var(--ues-text); }
+.ues-table tbody tr.ues-day-row:hover td { background: var(--ues-surface-soft); }
+.ues-day-title { font-size: 12px; font-weight: 560; color: var(--ues-muted); }
 .ues-day-meta { margin-left: 10px; font-size: 12px; color: var(--ues-muted); font-variant-numeric: tabular-nums; }
+/* В строке дня итоги — справа, как в УЭС: «15 док. · 375 670,30». */
+.ues-day-row .ues-day-meta { float: right; }
 
 /* Помеченные на удаление */
 .ues-del-state { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 12px; font-size: 12px; font-weight: 650; }
@@ -723,3 +726,13 @@ body {
 .ues-statement-tag.is-return { background: var(--ues-danger-soft); color: var(--ues-danger); }
 .ues-statement-tag.is-order { background: var(--ues-primary-selected); color: var(--ues-primary-text); }
 .dark .ues-statement-tag.is-goods { background: rgba(245, 180, 0, 0.15); color: #f5c451; }
+
+/* Журналы ПКО / РКО как в УЭС */
+.ues-journal-search {
+  display: flex; align-items: center; gap: 8px; height: 34px; width: 400px; max-width: 100%; padding: 0 10px;
+  border: 1px solid var(--ues-border-strong); border-radius: 8px; background: var(--ues-surface);
+}
+.ues-journal-search:focus-within { border-color: var(--ues-primary-border); box-shadow: 0 0 0 3px rgba(39, 98, 217, 0.15); }
+.ues-journal-search span { font-size: 13px; color: var(--ues-muted); }
+.ues-journal-search input { flex: 1; min-width: 0; height: 100%; font-size: 13px; background: transparent; color: var(--ues-text); outline: none; }
+.ues-cash-journal td { height: 38px; }

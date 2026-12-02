@@ -459,6 +459,8 @@ export const financeOperations = pgTable("finance_operations", {
   comment: text("comment"),
   isDraft: boolean("is_draft").default(false),
   deletedAt: timestamp("deleted_at"),
+  // Когда документ создан: время в колонке «Дата» журналов (у старых может быть пусто).
+  createdAt: timestamp("created_at").defaultNow(),
   userId: varchar("user_id")
     .notNull()
     .references(() => users.id),
@@ -500,7 +502,7 @@ export const financeOperationsRelations = relations(
 
 export const insertFinanceOperationSchema = createInsertSchema(
   financeOperations
-).omit({ id: true });
+).omit({ id: true, createdAt: true });
 export type InsertFinanceOperation = z.infer<
   typeof insertFinanceOperationSchema
 >;

@@ -21,8 +21,9 @@ export function groupByDay<T>(rows: T[], dateOf: (row: T) => string | null | und
   return out;
 }
 
-const weekday = new Intl.DateTimeFormat("ru-RU", { weekday: "long" });
-const dayMonth = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", year: "numeric" });
+const weekdayShort = new Intl.DateTimeFormat("ru-RU", { weekday: "short" });
+const dayMonth = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" });
+const dayMonthYear = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", year: "numeric" });
 
 function yesterdayKey() {
   const d = new Date();
@@ -30,13 +31,15 @@ function yesterdayKey() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+/** Как в УЭС: «Вчера · вт, 1 декабря», «Пн, 30 ноября», год — только если не текущий. */
 export function dayLabel(date: string) {
   if (!date) return "Без даты";
   const d = new Date(`${date}T00:00:00`);
   if (Number.isNaN(d.getTime())) return date;
-  const wd = weekday.format(d);
-  const prefix = date === todayKey() ? "Сегодня" : date === yesterdayKey() ? "Вчера" : wd[0].toUpperCase() + wd.slice(1);
-  return `${prefix}, ${dayMonth.format(d)}`;
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  const day = `${weekdayShort.format(d)}, ${(sameYear ? dayMonth : dayMonthYear).format(d)}`;
+  const prefix = date === todayKey() ? "Сегодня" : date === yesterdayKey() ? "Вчера" : "";
+  return prefix ? `${prefix} · ${day}` : day.charAt(0).toUpperCase() + day.slice(1);
 }
 
 function plural(n: number, one: string, few: string, many: string) {
@@ -52,7 +55,7 @@ export function DayRow({
   count,
   sum,
   colSpan,
-  noun = ["документ", "документа", "документов"],
+  noun = ["док.", "док.", "док."],
   showSum = true,
 }: {
   date: string;

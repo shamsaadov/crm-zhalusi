@@ -78,6 +78,13 @@
       "when": 1793470000000,
       "tag": "0017_production",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796200000000,
+      "tag": "0018_finance_created_at",
+      "breakpoints": true
     }
   ]
 }
