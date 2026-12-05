@@ -5,7 +5,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation, useParams } from "wouter";
-import { CheckCheck, Check, Loader2, Plus, RotateCcw, Trash2, X } from "lucide-react";
+import { Check, CheckCheck, ChevronDown, Copy, ExternalLink, Loader2, MoreHorizontal, Plus, Printer, RotateCcw, Trash2 } from "lucide-react";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useAuth } from "@/lib/auth";
+import { rublesInWords } from "@/lib/money-words";
+import { useReport } from "@/lib/report-query";
 import { Layout } from "@/components/layout";
 import { fmtDate, fmtMoney, todayKey } from "@/components/ues/report-kit";
 import { useToast } from "@/hooks/use-toast";
@@ -60,6 +72,9 @@ const num = (v: string) => {
 
 const round = (n: number, d: number) => Math.round(n * 10 ** d) / 10 ** d;
 
+const escapeHtml = (v: string) =>
+  v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
 export default function ReceiptDocumentPage() {
   const { id } = useParams<{ id?: string }>();
   const isNew = !id || id === "new";
@@ -81,6 +96,13 @@ export default function ReceiptDocumentPage() {
   const [lines, setLines] = useState<Line[]>([newLine()]);
   const [dirty, setDirty] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [active, setActive] = useState<string | null>(null);
+  const [printOpen, setPrintOpen] = useState(false);
+  const [printWithPrices, setPrintWithPrices] = useState(false);
+  const printRef = useRef<HTMLIFrameElement>(null);
+  const { user } = useAuth();
+  // Наш долг поставщику — из «Взаиморасчётов».
+  const { data: settlements } = useReport<{ parties: { id: string; kind: string; net: number }[] }>("/api/reports/settlements", {});
 
   const fabricById = useMemo(() => new Map(fabrics.map((f) => [f.id, f])), [fabrics]);
   const componentById = useMemo(() => new Map(components.map((c) => [c.id, c])), [components]);
@@ -230,11 +252,32 @@ export default function ReceiptDocumentPage() {
     if (validate()) save.mutate(andClose);
   };
 
+  // Новая строка того же вида, что и текущая (как «Добавить позицию · F12» в УЭС).
+  const addLine = (itemType?: Line["itemType"]) => {
+    const kind = itemType ?? lines.find((l) => l.key === active)?.itemType ?? lines.at(-1)?.itemType ?? "fabric";
+    const line = newLine(kind);
+    setLines((ls) => [...ls, line]);
+    setActive(line.key);
+    setDirty(true);
+  };
+  const copyLine = (l: Line) => {
+    const copy = { ...l, key: `l${++lineSeq}`, original: undefined };
+    setLines((ls) => ls.flatMap((x) => (x.key === l.key ? [x, copy] : [x])));
+    setDirty(true);
+  };
+  const removeLine = (key: string) => {
+    setLines((ls) => ls.filter((x) => x.key !== key));
+    setDirty(true);
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        submit(false);
+        if (!marked) submit(false);
+      } else if (e.key === "F12" && !marked) {
+        e.preventDefault();
+        addLine();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -250,25 +293,66 @@ export default function ReceiptDocumentPage() {
 
   if (!isNew && error) {
     return (
-      <Layout title="Документ не найден" caption="Склад">
+      <Layout title="Документ не найден" caption="Склад · Поступление товаров">
         <p className="text-[13px] text-[var(--ues-muted)]">Поступление удалено или принадлежит другому пользователю.</p>
       </Layout>
     );
   }
 
-  const title = isNew ? "Поступление товаров (новое)" : receipt ? `Поступление от ${fmtDate(receipt.date)}` : "Поступление товаров";
+  const title = isNew ? "Поступление товаров (новое)" : receipt ? `Поступление товаров от ${fmtDate(receipt.date)}` : "Поступление товаров";
   const busy = save.isPending || remove.isPending;
-  const editable =
-    "bg-[var(--ues-primary-soft-hover)] border-[var(--ues-primary-border)] shadow-[inset_3px_0_0_var(--ues-primary)]";
+  const supplier = suppliers.find((x) => x.id === supplierId);
+  const party = settlements?.parties.find((p) => p.kind === "supplier" && p.id === supplierId);
+  const ourDebt = party ? -party.net : null; // net < 0 — мы должны поставщику
+  const needPosted = isNew ? "Сначала проведите поступление" : dirty ? "Сначала проведите изменения" : marked ? "Поступление помечено на удаление" : null;
+  const unitOf = (l: Line) => (l.itemType === "fabric" ? "п.м." : componentById.get(l.itemId)?.unit || "шт");
+  const nameOf = (l: Line) => (l.itemType === "fabric" ? fabricById.get(l.itemId)?.name : componentById.get(l.itemId)?.name) ?? "—";
+
+  const toPayment = () => {
+    const q = new URLSearchParams({
+      operationType: "Оплата поставщику",
+      amount: docTotal.toFixed(2),
+      comment: `Оплата поступления от ${fmtDate(date)}`,
+    });
+    if (supplierId) q.set("supplierId", supplierId);
+    navigate(`/finance/new/expense?${q}`);
+  };
+
+  const printHtml = () => {
+    const rows = lines
+      .map((l, i) => {
+        const c = computeLine(l);
+        const cells = [String(i + 1), nameOf(l), fmtQty(l.qtyInput.replace(",", ".")), unitOf(l)];
+        if (printWithPrices) cells.push(fmtMoney(num(l.priceInput)), fmtMoney(parseFloat(c.total)));
+        return `<tr>${cells.map((v, j) => `<td${j === 0 || j >= 2 ? ' class="n"' : ""}>${escapeHtml(v)}</td>`).join("")}</tr>`;
+      })
+      .join("");
+    const head = ["№", "Наименование", "Кол-во", "Ед.", ...(printWithPrices ? ["Цена", "Сумма"] : [])];
+    return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+<style>body{font:13px/1.45 system-ui,sans-serif;margin:24px;color:#111}h1{font-size:18px;margin:0 0 10px}
+.meta div{margin:2px 0}.meta span{color:#555;display:inline-block;width:110px}
+table{width:100%;border-collapse:collapse;margin-top:14px}th,td{border:1px solid #bbb;padding:5px 7px;text-align:left}
+th{background:#f3f4f6}.n{text-align:right;white-space:nowrap}.tot{margin-top:10px;text-align:right;font-weight:700}
+.w{margin-top:4px;text-align:right;color:#333}.sig{display:flex;gap:40px;margin-top:34px}.sig div{flex:1;border-top:1px solid #999;padding-top:4px;color:#555;font-size:12px}</style>
+</head><body><h1>${escapeHtml(title)}</h1>
+<div class="meta"><div><span>Поставщик</span>${escapeHtml(supplier?.name ?? "—")}</div><div><span>Склад</span>Основной склад</div>
+${comment ? `<div><span>Комментарий</span>${escapeHtml(comment)}</div>` : ""}</div>
+<table><thead><tr>${head.map((h, j) => `<th${j === 0 || j >= 2 ? ' class="n"' : ""}>${h}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>
+${printWithPrices ? `<div class="tot">Итого: ${escapeHtml(fmtMoney(docTotal))} ₽</div><div class="w">${escapeHtml(rublesInWords(docTotal))}</div>` : `<div class="tot">Всего наименований: ${lines.length}</div>`}
+<div class="sig"><div>Сдал (поставщик)</div><div>Принял (склад)</div></div></body></html>`;
+  };
 
   return (
     <Layout
       title={title}
       caption="Склад · Поступление товаров"
+      wide
       actions={
-        <span className={cn("ues-status", isNew && "is-draft", marked && "is-deleted")}>
-          {isNew ? "Новое" : marked ? "Помечено на удаление" : "Проведено"}
-        </span>
+        (isNew || receipt) && (
+          <span className={cn("ues-status", isNew && "is-draft", marked && "is-deleted")}>
+            {isNew ? "Новый" : marked ? "Помечен на удаление" : "Проведен"}
+          </span>
+        )
       }
     >
       {!isNew && isLoading ? (
@@ -276,137 +360,195 @@ export default function ReceiptDocumentPage() {
           <Loader2 className="h-6 w-6 animate-spin text-[var(--ues-muted)]" />
         </div>
       ) : (
-        <div className="space-y-4">
-          <div className="ues-toolbar">
-            <button type="button" className="ues-btn success" onClick={() => submit(true)} disabled={busy} data-testid="button-post-close">
+        <div className="space-y-3">
+          {/* Панель действий (ErpDocumentCard в УЭС) */}
+          <div className="ues-toolbar ues-doc-actions">
+            <button type="button" className="ues-btn success" onClick={() => submit(true)} disabled={busy || marked} data-testid="button-post-close">
               {save.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCheck className="h-4 w-4" />}
               Провести и закрыть
             </button>
-            <button type="button" className="ues-btn soft-success" onClick={() => submit(false)} disabled={busy} data-testid="button-post">
+            <button type="button" className="ues-btn soft-success" onClick={() => submit(false)} disabled={busy || marked} data-testid="button-post">
               <Check className="h-4 w-4" />
               Провести
             </button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className="ues-btn" disabled={!!needPosted} title={needPosted ?? "Печатные формы"}>
+                  <Printer className="h-4 w-4" />
+                  Печать
+                  <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuItem onClick={() => { setPrintWithPrices(false); setPrintOpen(true); }}>Для склада (без цен)</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => { setPrintWithPrices(true); setPrintOpen(true); }}>С ценами</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <span className="ues-toolbar-sep" />
+            <button
+              type="button"
+              className="ues-btn soft-success"
+              disabled={!!needPosted}
+              title={needPosted ?? "Расходный кассовый ордер: оплата поставщику"}
+              onClick={toPayment}
+            >
+              <span className="ues-action-icon" aria-hidden="true">Р</span>
+              К РКО
+            </button>
             {!isNew && (
-              <>
-                <span className="ues-toolbar-sep" />
-                {marked ? (
-                  <button type="button" className="ues-btn" onClick={() => remove.mutate()} disabled={busy}>
-                    <RotateCcw className="h-4 w-4" />
-                    Снять пометку
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" className="ues-btn">
+                    Ещё
+                    <ChevronDown className="h-3.5 w-3.5 opacity-70" />
                   </button>
-                ) : (
-                  <button type="button" className="ues-btn danger" onClick={() => remove.mutate()} disabled={busy}>
-                    <Trash2 className="h-4 w-4" />
-                    Пометить на удаление
-                  </button>
-                )}
-              </>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem className={marked ? "" : "text-[var(--ues-danger)]"} disabled={busy || dirty} onClick={() => remove.mutate()}>
+                    {marked ? <RotateCcw className="mr-2 h-4 w-4" /> : <Trash2 className="mr-2 h-4 w-4" />}
+                    {marked ? "Снять пометку удаления" : "Пометить на удаление"}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
             <span className="ml-auto text-[12px] text-[var(--ues-muted)]">
               {dirty ? "Есть непроведённые изменения · " : ""}Ctrl+S — провести
             </span>
           </div>
 
-          <div className="grid gap-4 lg:grid-cols-2">
+          {marked && (
+            <div className="ues-doc-banner">
+              Поступление помечено на удаление: оно не участвует в остатках и расчётах. Снимите пометку в «Ещё», чтобы изменить.
+            </div>
+          )}
+
+          <div className="grid gap-3 lg:grid-cols-2">
             <section className="ues-fieldset">
               <div className="ues-fieldset-title">Основное</div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="flex flex-col gap-1">
-                  <span className="ues-field-label">
-                    Дата<span className="req"> *</span>
-                  </span>
+              <div className="ues-doc-grid">
+                <span className="ues-doc-label">
+                  Дата<span className="req"> *</span>
+                </span>
+                <div>
                   <input
                     type="date"
-                    className={cn("ues-input h-9", editable)}
+                    className={cn("ues-input h-8 w-full", errors.date && "is-invalid")}
                     value={date}
+                    disabled={marked}
                     onChange={(e) => {
                       setDate(e.target.value);
                       setDirty(true);
                     }}
                   />
                   {errors.date && <small className="text-[12px] text-[var(--ues-danger)]">{errors.date}</small>}
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="ues-field-label">
-                    Поставщик<span className="req"> *</span>
-                  </span>
-                  <select
-                    className={cn("ues-input h-9", editable, errors.supplierId && "border-[var(--ues-danger)]")}
-                    value={supplierId}
-                    onChange={(e) => {
-                      setSupplierId(e.target.value);
-                      setDirty(true);
-                      setErrors({});
-                    }}
-                    data-testid="select-supplier"
-                  >
-                    <option value="">Выберите поставщика</option>
-                    {suppliers.filter((x) => !x.deletedAt || x.id === supplierId).map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                  {errors.supplierId && (
-                    <small className="text-[12px] text-[var(--ues-danger)]">{errors.supplierId}</small>
-                  )}
-                </label>
+                </div>
+
+                <span className="ues-doc-label">
+                  Поставщик<span className="req"> *</span>
+                </span>
+                <div>
+                  <div className="flex gap-1">
+                    <div className={cn("min-w-0 flex-1", errors.supplierId && "ues-picker-invalid")} data-testid="select-supplier">
+                      <SearchableSelect
+                        options={suppliers.filter((x) => !x.deletedAt || x.id === supplierId).map((x) => ({ value: x.id, label: x.name }))}
+                        value={supplierId}
+                        onValueChange={(v) => {
+                          setSupplierId(v);
+                          setDirty(true);
+                          setErrors({});
+                        }}
+                        placeholder="Выберите поставщика"
+                        searchPlaceholder="Поиск поставщика..."
+                        emptyText="Поставщик не найден"
+                        disabled={marked}
+                        className="h-8"
+                      />
+                    </div>
+                    {supplierId && (
+                      <button type="button" className="ues-btn h-8 w-8 !px-0" title="Открыть карточку поставщика" onClick={() => navigate(`/lists/suppliers/${supplierId}`)}>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  {errors.supplierId && <small className="text-[12px] text-[var(--ues-danger)]">{errors.supplierId}</small>}
+                </div>
               </div>
             </section>
+
             <section className="ues-fieldset">
               <div className="ues-fieldset-title">Исполнение</div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="flex flex-col gap-1">
-                  <span className="ues-field-label">Сумма документа</span>
-                  <div className="ues-input flex h-9 items-center justify-end bg-[var(--ues-surface-soft)] font-semibold tabular-nums">
-                    {fmtMoney(docTotal)}
-                  </div>
-                </div>
-                <div className="flex flex-col gap-1">
-                  <span className="ues-field-label">Позиций</span>
-                  <div className="ues-input flex h-9 items-center bg-[var(--ues-surface-soft)]">{lines.length}</div>
-                </div>
+              <div className="ues-doc-grid">
+                <span className="ues-doc-label">Склад</span>
+                <div className="ues-input ues-readonly h-8">Основной склад</div>
+
+                <span className="ues-doc-label">Статус</span>
+                <div className="ues-input ues-readonly h-8 font-semibold">{isNew ? "Новый" : marked ? "Помечен на удаление" : "Проведен"}</div>
               </div>
-              <p className="mt-2 text-[12px] text-[var(--ues-muted)]">
-                Поступление увеличивает остатки и долг перед поставщиком.
-              </p>
             </section>
           </div>
 
-          <section className="ues-fieldset !p-0">
-            <div className="flex items-center gap-2 px-4 pt-3">
-              <div className="ues-fieldset-title !mb-0">Товары</div>
-              <button type="button" className="ues-btn ml-2 h-8" onClick={() => setLines((ls) => [...ls, newLine("fabric")])}>
-                <Plus className="h-4 w-4" />
-                Ткань
-              </button>
-              <button type="button" className="ues-btn h-8" onClick={() => setLines((ls) => [...ls, newLine("component")])}>
-                <Plus className="h-4 w-4" />
-                Комплектующее
-              </button>
-              {errors.lines && <small className="text-[12px] text-[var(--ues-danger)]">{errors.lines}</small>}
+          {/* Итоги (как ues-customer-order-summary) */}
+          <div className="ues-doc-summary">
+            <div>
+              <span>Сумма документа</span>
+              <strong className="tabular-nums">{fmtMoney(docTotal)}</strong>
             </div>
-            <div className="mt-3 overflow-x-auto border-t border-[var(--ues-border)]">
-              <table className="ues-table" style={{ tableLayout: "fixed", minWidth: 980 }}>
+            <div>
+              <span>Позиций</span>
+              <b className="tabular-nums">{lines.length}</b>
+            </div>
+            <div>
+              <span>Наш долг поставщику</span>
+              <b className={cn("tabular-nums", ourDebt != null && ourDebt > 0 && "text-[var(--ues-danger)]")}>
+                {ourDebt == null ? "—" : ourDebt < 0 ? `аванс ${fmtMoney(-ourDebt)}` : fmtMoney(ourDebt)}
+              </b>
+            </div>
+            {errors.lines && <span className="font-semibold !text-[var(--ues-danger)]">{errors.lines}</span>}
+          </div>
+
+          {/* Табличная часть (ues-erp-lines) */}
+          <section className="ues-erp-lines">
+            <div className="ues-erp-lines-toolbar">
+              <div className="ues-split-btn ues-split-plain">
+                <button type="button" className="ues-btn h-8" disabled={marked} onClick={() => addLine()} data-testid="button-add-line">
+                  <Plus className="h-4 w-4" />
+                  Добавить позицию · F12
+                </button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button type="button" className="ues-btn h-8 !px-1.5" disabled={marked} aria-label="Вид позиции">
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    <DropdownMenuItem onClick={() => addLine("fabric")}>Ткань</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => addLine("component")}>Комплектующее</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+              <span className="text-[12px] text-[var(--ues-muted)]">Ткань — в погонных метрах и цене за п.м., на склад поступает в м² по ширине рулона.</span>
+            </div>
+            <div className="ues-table-wrap">
+              <table className="ues-table ues-lines-table ues-receipt-lines">
                 <colgroup>
-                  <col style={{ width: 40 }} />
+                  <col style={{ width: 42 }} />
                   <col />
                   <col style={{ width: 120 }} />
-                  <col style={{ width: 70 }} />
-                  <col style={{ width: 130 }} />
+                  <col style={{ width: 64 }} />
                   <col style={{ width: 120 }} />
                   <col style={{ width: 130 }} />
+                  <col style={{ width: 120 }} />
                   <col style={{ width: 40 }} />
                 </colgroup>
                 <thead>
                   <tr>
                     <th>№</th>
                     <th>Номенклатура</th>
-                    <th className="num">Количество</th>
+                    <th className="text-right">Количество</th>
                     <th>Ед.</th>
-                    <th className="num">Цена</th>
-                    <th className="num">На склад</th>
-                    <th className="num">Сумма</th>
+                    <th className="text-right">Цена</th>
+                    <th className="text-right">Сумма</th>
+                    <th className="text-right">На склад</th>
                     <th />
                   </tr>
                 </thead>
@@ -414,75 +556,91 @@ export default function ReceiptDocumentPage() {
                   {lines.map((l, i) => {
                     const c = computeLine(l);
                     const fabric = l.itemType === "fabric" ? fabricById.get(l.itemId) : undefined;
-                    const component = l.itemType === "component" ? componentById.get(l.itemId) : undefined;
                     const w = fabricWidthMeters(fabric);
+                    const itemErr = errors[`${l.key}:item`];
                     return (
-                      <tr key={l.key}>
-                        <td className="ues-muted">{i + 1}</td>
+                      <tr
+                        key={l.key}
+                        className={cn("ues-line", active === l.key && "is-active-line")}
+                        onFocusCapture={() => setActive(l.key)}
+                        onClick={() => setActive(l.key)}
+                      >
+                        <td className="ues-muted tabular-nums">{i + 1}</td>
                         <td>
-                          <select
-                            className={cn("ues-input h-8 w-full", editable, errors[`${l.key}:item`] && "border-[var(--ues-danger)]")}
-                            value={l.itemId}
-                            onChange={(e) => update(l.key, { itemId: e.target.value })}
-                            data-testid={`select-line-item-${i}`}
-                          >
-                            <option value="">{l.itemType === "fabric" ? "Выберите ткань" : "Выберите комплектующее"}</option>
-                            {((l.itemType === "fabric" ? fabrics : components) as (Fabric | Component)[])
-                              .filter((it) => !it.deletedAt || it.id === l.itemId)
-                              .map((it) => (
-                              <option key={it.id} value={it.id}>
-                                {it.name}
-                              </option>
-                            ))}
-                          </select>
-                          {errors[`${l.key}:item`] && (
-                            <small className="text-[11.5px] text-[var(--ues-danger)]">{errors[`${l.key}:item`]}</small>
-                          )}
-                          {fabric && w > 0 && (
-                            <small className="block text-[11.5px] text-[var(--ues-muted)]">рулон {fmtQty(w)} м</small>
-                          )}
+                          <div className="flex items-center gap-2">
+                            <span className={cn("ues-kind-tag", l.itemType === "fabric" ? "is-fabric" : "is-component")}>
+                              {l.itemType === "fabric" ? "ткань" : "компл."}
+                            </span>
+                            <div className={cn("min-w-0 flex-1", itemErr && "ues-picker-invalid")} title={itemErr} data-testid={`select-line-item-${i}`}>
+                              <SearchableSelect
+                                options={((l.itemType === "fabric" ? fabrics : components) as (Fabric | Component)[])
+                                  .filter((it) => !it.deletedAt || it.id === l.itemId)
+                                  .map((it) => ({ value: it.id, label: it.name }))}
+                                value={l.itemId}
+                                onValueChange={(v) => update(l.key, { itemId: v })}
+                                placeholder={l.itemType === "fabric" ? "Выберите ткань" : "Выберите комплектующее"}
+                                searchPlaceholder="Поиск..."
+                                emptyText="Не найдено"
+                                disabled={marked}
+                                className="ues-cell-select"
+                              />
+                            </div>
+                          </div>
                         </td>
                         <td>
                           <input
                             inputMode="decimal"
-                            className={cn("ues-input h-8 w-full text-right font-semibold tabular-nums", editable, errors[`${l.key}:qty`] && "border-[var(--ues-danger)]")}
+                            className={cn("ues-cell-input text-right font-semibold", errors[`${l.key}:qty`] && "is-invalid")}
+                            title={errors[`${l.key}:qty`]}
                             value={l.qtyInput}
                             placeholder="0"
+                            disabled={marked}
                             onChange={(e) => update(l.key, { qtyInput: e.target.value.replace(/[^\d,.]/g, "") })}
                             data-testid={`input-line-qty-${i}`}
                           />
                         </td>
-                        <td className="ues-muted">{l.itemType === "fabric" ? "п.м." : component?.unit || "шт"}</td>
+                        <td className="ues-muted">{unitOf(l)}</td>
                         <td>
                           <input
                             inputMode="decimal"
-                            className={cn("ues-input h-8 w-full text-right font-semibold tabular-nums", editable)}
+                            className={cn("ues-cell-input text-right", errors[`${l.key}:price`] && "is-invalid")}
+                            title={errors[`${l.key}:price`]}
                             value={l.priceInput}
                             placeholder="0,00"
+                            disabled={marked}
                             onChange={(e) => update(l.key, { priceInput: e.target.value.replace(/[^\d,.]/g, "") })}
                             data-testid={`input-line-price-${i}`}
                           />
                         </td>
-                        <td className="num ues-muted">
+                        <td className="text-right font-semibold tabular-nums">{fmtMoney(parseFloat(c.total))}</td>
+                        <td className="text-right tabular-nums ues-muted" title={fabric && w > 0 ? `Ширина рулона ${fmtQty(w)} м` : undefined}>
                           {l.itemType === "fabric"
                             ? c.ok && l.itemId
                               ? `${fmtQty(c.quantity)} м²`
                               : "—"
-                            : `${fmtQty(c.quantity)} ${component?.unit || "шт"}`}
+                            : `${fmtQty(c.quantity)} ${unitOf(l)}`}
                         </td>
-                        <td className="num font-semibold">{fmtMoney(parseFloat(c.total))}</td>
                         <td>
-                          <button
-                            type="button"
-                            className="ues-expander"
-                            title="Удалить строку"
-                            onClick={() => {
-                              setLines((ls) => ls.filter((x) => x.key !== l.key));
-                              setDirty(true);
-                            }}
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
+                          {!marked && (
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <button type="button" className="ues-cell-icon" aria-label="Действия со строкой">
+                                  <MoreHorizontal className="h-4 w-4" />
+                                </button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuItem onClick={() => copyLine(l)}>
+                                  <Copy className="mr-2 h-4 w-4" />
+                                  Скопировать строку
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem className="text-[var(--ues-danger)]" onClick={() => removeLine(l.key)}>
+                                  <Trash2 className="mr-2 h-4 w-4" />
+                                  Удалить строку
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          )}
                         </td>
                       </tr>
                     );
@@ -490,39 +648,73 @@ export default function ReceiptDocumentPage() {
                   {lines.length === 0 && (
                     <tr>
                       <td colSpan={8} className="ues-muted py-4 text-center">
-                        Добавьте ткань или комплектующее
+                        Добавьте позицию кнопкой «Добавить позицию» или клавишей F12
                       </td>
                     </tr>
                   )}
                 </tbody>
-                <tfoot>
-                  <tr>
-                    <td colSpan={6}>Итого</td>
-                    <td className="num">{fmtMoney(docTotal)}</td>
-                    <td />
-                  </tr>
-                </tfoot>
               </table>
             </div>
-            <p className="px-4 py-2 text-[12px] text-[var(--ues-muted)]">
-              Ткань: количество и цена — за погонный метр; на склад поступает в м² по ширине рулона.
-            </p>
+            <div className="ues-erp-total">
+              Итого: <b>{fmtMoney(docTotal)}</b>
+            </div>
           </section>
 
-          <section className="ues-fieldset">
-            <div className="ues-fieldset-title">Комментарий</div>
-            <textarea
-              className={cn("ues-input min-h-[60px] w-full py-2", editable)}
-              value={comment}
-              onChange={(e) => {
-                setComment(e.target.value);
-                setDirty(true);
-              }}
-              placeholder="Например: счёт №123 от поставщика"
-            />
-          </section>
+          <div className="ues-doc-footer">
+            <label>
+              <span className="ues-doc-label">Комментарий</span>
+              <textarea
+                className="ues-input min-h-[34px] py-1.5"
+                rows={2}
+                value={comment}
+                disabled={marked}
+                onChange={(e) => {
+                  setComment(e.target.value);
+                  setDirty(true);
+                }}
+                placeholder="Например: счёт №123 от поставщика"
+              />
+            </label>
+            <label>
+              <span className="ues-doc-label">Автор</span>
+              <div className="ues-input ues-readonly h-8">{user?.name || user?.email || "—"}</div>
+            </label>
+          </div>
         </div>
       )}
+
+      <Dialog open={printOpen} onOpenChange={setPrintOpen}>
+        <DialogContent className="max-w-[860px] p-0">
+          <DialogHeader className="px-5 pt-5">
+            <DialogTitle>Печать: {printWithPrices ? "с ценами" : "для склада"}</DialogTitle>
+          </DialogHeader>
+          <div className="flex gap-1.5 px-5">
+            <button type="button" className={cn("ues-btn h-8", !printWithPrices && "is-active")} onClick={() => setPrintWithPrices(false)}>
+              Для склада
+            </button>
+            <button type="button" className={cn("ues-btn h-8", printWithPrices && "is-active")} onClick={() => setPrintWithPrices(true)}>
+              С ценами
+            </button>
+          </div>
+          {printOpen && (
+            <iframe
+              ref={printRef}
+              title="Печатная форма"
+              className="mx-5 h-[480px] w-[calc(100%-40px)] rounded-[10px] border border-[var(--ues-border)] bg-white"
+              srcDoc={printHtml()}
+            />
+          )}
+          <DialogFooter className="px-5 pb-5">
+            <button type="button" className="ues-btn" onClick={() => setPrintOpen(false)}>
+              Закрыть
+            </button>
+            <button type="button" className="ues-btn primary" onClick={() => printRef.current?.contentWindow?.print()}>
+              <Printer className="h-4 w-4" />
+              Печатать
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Layout>
   );
 }

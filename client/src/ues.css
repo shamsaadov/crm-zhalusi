@@ -736,3 +736,13 @@ body {
 .ues-journal-search span { font-size: 13px; color: var(--ues-muted); }
 .ues-journal-search input { flex: 1; min-width: 0; height: 100%; font-size: 13px; background: transparent; color: var(--ues-text); outline: none; }
 .ues-cash-journal td { height: 38px; }
+
+/* Документ поступления как ErpDocumentCard в УЭС */
+.ues-erp-total { padding: 10px 16px; text-align: right; font-size: 14px; color: var(--ues-muted); border-top: 1px solid var(--ues-border); }
+.ues-erp-total b { margin-left: 6px; font-size: 16px; color: var(--ues-text); font-variant-numeric: tabular-nums; }
+.ues-split-btn.ues-split-plain > .ues-btn:last-child { border-left-color: var(--ues-border); }
+.ues-receipt-lines { min-width: 900px; }
+.ues-kind-tag { flex: 0 0 auto; height: 20px; padding: 0 6px; display: inline-flex; align-items: center; border-radius: 10px; font-size: 11px; font-weight: 650; }
+.ues-kind-tag.is-fabric { background: var(--ues-primary-soft); color: var(--ues-primary-text); }
+.ues-kind-tag.is-component { background: var(--ues-surface-soft); color: var(--ues-muted); }
+.ues-picker-invalid > * { border-color: #b42318 !important; border-radius: 6px; box-shadow: 0 0 0 1px #b42318; }
