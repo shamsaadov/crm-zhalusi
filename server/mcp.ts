@@ -58,6 +58,7 @@ const dateArg = (v: unknown) => (typeof v === "string" && DATE_RE.test(v) ? v : 
 
 interface Tool {
   name: string;
+  title: string;
   description: string;
   inputSchema: Record<string, unknown>;
   run: (ownerUserId: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -71,6 +72,7 @@ const periodSchema = {
 const TOOLS: Tool[] = [
   {
     name: "crm_overview",
+    title: "Сводка бизнеса",
     description:
       "Общая картина CRM жалюзи: заказы по статусам, продажи, поступления на склад и списания, как заполнена себестоимость, долги дилеров. Начинать с него.",
     inputSchema: { type: "object", properties: {} },
@@ -119,6 +121,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "crm_orders",
+    title: "Заказы покупателей",
     description:
       "Список заказов покупателей за период: номер, дата, статус, дилер, сумма продажи, себестоимость в заказе и фактически списанные материалы (то, что попадает в ОПиУ).",
     inputSchema: {
@@ -155,6 +158,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "crm_order",
+    title: "Заказ целиком",
     description:
       "Один заказ полностью: строки (размеры, система, ткань, цена, себестоимость строки, статус в цехе, кто отметил готовность) и списания материалов с ценами.",
     inputSchema: {
@@ -196,6 +200,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "crm_receipts",
+    title: "Поступления на склад",
     description:
       "Поступления на склад (закупки тканей и комплектующих) за период: поставщик, комментарий, строки с количеством и ценой. Помогает понять, покупается ли ткань под конкретный заказ.",
     inputSchema: {
@@ -239,6 +244,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "crm_stock",
+    title: "Остатки и цены материалов",
     description:
       "Остатки тканей и комплектующих: поступило, списано, остаток, средняя и последняя цена закупки, ручная цена ткани из справочника.",
     inputSchema: { type: "object", properties: { search: { type: "string", description: "Часть названия" } } },
@@ -281,6 +287,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "crm_profit_loss",
+    title: "Доходы и расходы (ОПиУ)",
     description:
       "ОПиУ (отчёт о прибылях и убытках) за период: выручка, себестоимость продаж (по списаниям материалов), расходы по статьям, прибыль. Предупреждает, если у отгрузок нет списаний.",
     inputSchema: { type: "object", properties: periodSchema, required: ["from", "to"] },
@@ -302,6 +309,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "crm_dealer_debts",
+    title: "Долги дилеров",
     description: "Долги дилеров на сегодня: сколько начислено, оплачено и остаток (больше нуля — дилер должен).",
     inputSchema: { type: "object", properties: {} },
     run: async (u) => {
@@ -354,7 +362,13 @@ async function handleRpc(ownerUserId: string, msg: RpcRequest) {
         jsonrpc: "2.0",
         id,
         result: {
-          tools: TOOLS.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: { readOnlyHint: true } })),
+          tools: TOOLS.map((t) => ({
+            name: t.name,
+            title: t.title,
+            description: t.description,
+            inputSchema: t.inputSchema,
+            annotations: { title: t.title, readOnlyHint: true },
+          })),
         },
       };
     case "tools/call": {
