@@ -49,6 +49,34 @@ jobs:
             npm install --prefer-offline
             STEP
 
+      - name: Backup database
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          password: ${{ secrets.SERVER_PASSWORD }}
+          script: |
+            su - forsa << 'STEP'
+            cd forsa-crm-zhalusi
+            mkdir -p ~/backups
+            DB_URL=$(grep -E '^DATABASE_URL=' .env | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'")
+            if ! command -v pg_dump >/dev/null 2>&1; then
+              echo "WARNING: pg_dump не установлен — бэкап базы пропущен"
+            elif [ -z "$DB_URL" ]; then
+              echo "WARNING: DATABASE_URL не найден в .env — бэкап базы пропущен"
+            else
+              FILE=~/backups/crm-$(date +%Y%m%d-%H%M%S).dump
+              if pg_dump --format=custom --file="$FILE" "$DB_URL"; then
+                echo "Бэкап базы: $FILE ($(du -h "$FILE" | cut -f1))"
+                ls -1t ~/backups/crm-*.dump | tail -n +11 | xargs -r rm --
+              else
+                rm -f "$FILE"
+                echo "Бэкап базы не удался — миграции не запускаем"
+                exit 1
+              fi
+            fi
+            STEP
+
       - name: Run database migrations
         uses: appleboy/ssh-action@v1.0.3
         with:
@@ -102,6 +130,14 @@ jobs:
             echo "Server response: HTTP $STATUS"
             if echo "$STATUS" | grep -qE "200|401|302"; then
               echo "Server is running"
+              VERSION=$(curl -s http://localhost:5000/api/version 2>/dev/null)
+              echo "Version: $VERSION"
+              if echo "$VERSION" | grep -q "${{ github.sha }}"; then
+                echo "Выложена нужная версия ${{ github.sha }}"
+              else
+                echo "На сервере не та версия: ожидали ${{ github.sha }}"
+                exit 1
+              fi
             else
               echo "Server failed to start! Last logs:"
               su - forsa -c "tail -30 ~/forsa-crm-zhalusi/nohup.out"
