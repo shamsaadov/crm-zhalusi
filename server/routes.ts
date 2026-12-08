@@ -69,7 +69,6 @@ interface AuthRequest extends Request {
 declare module "express-session" {
   interface SessionData {
     token?: string;
-    reportAccessGranted?: boolean;
   }
 }
 
@@ -734,69 +733,6 @@ export async function registerRoutes(
           name: updated?.name,
           hasReportPassword: !!updated?.reportPassword,
         });
-      } catch (error) {
-        console.error(`[${req.method} ${req.path}]`, error);
-        res.status(500).json({ message: "Ошибка сервера" });
-      }
-    }
-  );
-
-  app.post(
-    "/api/profile/report-password",
-    authMiddleware,
-    async (req: AuthRequest, res: Response) => {
-      try {
-        const { reportPassword, currentPassword } = req.body;
-        if (!req.actor!.isOwner) {
-          return res.status(403).json({ message: "Пароль отчётов задаёт собственник" });
-        }
-        const user = await storage.getUser(req.actor!.id);
-        if (!user) {
-          return res.status(404).json({ message: "Пользователь не найден" });
-        }
-        
-        // Требуем пароль аккаунта для установки/изменения пароля отчётов
-        if (!currentPassword) {
-          return res.status(400).json({ message: "Введите текущий пароль" });
-        }
-        const valid = await bcrypt.compare(currentPassword, user.password);
-        if (!valid) {
-          return res.status(400).json({ message: "Неверный текущий пароль" });
-        }
-        
-        const hashedPassword = reportPassword
-          ? await bcrypt.hash(reportPassword, SALT_ROUNDS)
-          : null;
-        await storage.updateUser(user.id, {
-          reportPassword: hashedPassword,
-        });
-        res.json({ success: true });
-      } catch (error) {
-        console.error(`[${req.method} ${req.path}]`, error);
-        res.status(500).json({ message: "Ошибка сервера" });
-      }
-    }
-  );
-
-  app.post(
-    "/api/verify-report-password",
-    authMiddleware,
-    async (req: AuthRequest, res: Response) => {
-      try {
-        const { password } = req.body;
-        const user = await storage.getUser(req.userId!);
-        if (!user) {
-          return res.status(404).json({ message: "Пользователь не найден" });
-        }
-        if (!user.reportPassword) {
-          req.session.reportAccessGranted = true;
-          return res.json({ valid: true });
-        }
-        const valid = await bcrypt.compare(password, user.reportPassword);
-        if (valid) {
-          req.session.reportAccessGranted = true;
-        }
-        res.json({ valid });
       } catch (error) {
         console.error(`[${req.method} ${req.path}]`, error);
         res.status(500).json({ message: "Ошибка сервера" });

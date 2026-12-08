@@ -245,7 +245,7 @@ export const NAV_SECTIONS: NavSection[] = [
       {
         title: "Пользователь",
         items: [
-          { title: "Профиль", path: "/profile", icon: User, description: "Пароли и доступ к отчётам" },
+          { title: "Профиль", path: "/profile", icon: User, description: "Имя, email и пароль входа" },
           { title: "Уведомления", path: "/notifications", icon: Bell, description: "События в системе" },
         ],
       },

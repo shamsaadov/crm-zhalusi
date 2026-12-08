@@ -180,7 +180,6 @@ export default function OrderDocumentPage() {
   const costPrice = parseFloat(form.watch("costPrice") || "0");
   const dealerId = form.watch("dealerId");
   const dealer = dealers.find((d) => d.id === dealerId);
-  const showProfit = typeof window !== "undefined" && sessionStorage.getItem("forsa-show-profit") === "true";
 
   // ---------- Запись ----------
   const save = useMutation({
@@ -626,7 +625,7 @@ export default function OrderDocumentPage() {
                     <b className="tabular-nums">{fmtMoney(costPrice)}</b>
                   </div>
                 )}
-                {showCosts && showProfit && (
+                {showCosts && (
                   <div>
                     <span>Прибыль</span>
                     <b className={cn("tabular-nums", salePrice - costPrice < 0 && "text-[var(--ues-danger)]")}>{fmtMoney(salePrice - costPrice)}</b>

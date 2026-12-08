@@ -10,15 +10,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import { Input } from "@/components/ui/input";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Lock, Unlock } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useInfiniteScroll } from "@/hooks/use-infinite-scroll";
 import { apiRequest, queryClient, ApiError } from "@/lib/queryClient";
@@ -74,9 +67,6 @@ export default function OrdersPage() {
   const [showCuttingDialog, setShowCuttingDialog] = useState(false);
   const [cuttingOrderId, setCuttingOrderId] = useState<string | null>(null);
   const [cuttingOrderNumber, setCuttingOrderNumber] = useState<number | undefined>();
-  const [showProfit, setShowProfit] = useState(() => sessionStorage.getItem("forsa-show-profit") === "true");
-  const [profitPasswordInput, setProfitPasswordInput] = useState("");
-  const [profitUnlocking, setProfitUnlocking] = useState(false);
   const { showCosts } = useAccess();
 
   // Data fetching
@@ -327,78 +317,12 @@ export default function OrdersPage() {
     return () => clearTimeout(id);
   }, [search]);
 
-  const handleUnlockProfit = async () => {
-    setProfitUnlocking(true);
-    try {
-      const res = await fetch("/api/verify-report-password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ password: profitPasswordInput }),
-      });
-      const data = await res.json();
-      if (data.valid) {
-        setShowProfit(true);
-        sessionStorage.setItem("forsa-show-profit", "true");
-        setProfitPasswordInput("");
-      } else {
-        toast({ title: "Неверный пароль", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Ошибка проверки", variant: "destructive" });
-    }
-    setProfitUnlocking(false);
-  };
 
   return (
     <Layout
       title="Заказы покупателей"
       caption="Журнал документов · ЗП"
       wide
-      actions={!showCosts ? undefined : !showProfit ? (
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button variant="outline" size="sm" className="gap-1.5">
-                <Lock className="h-3.5 w-3.5" />
-                Прибыль
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-56 p-3" align="end">
-              <div className="space-y-2">
-                <p className="text-sm font-medium">Введите пароль</p>
-                <Input
-                  type="password"
-                  placeholder="Пароль"
-                  value={profitPasswordInput}
-                  onChange={(e) => setProfitPasswordInput(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && handleUnlockProfit()}
-                  className="h-8"
-                />
-                <Button
-                  size="sm"
-                  className="w-full"
-                  disabled={profitUnlocking || !profitPasswordInput}
-                  onClick={handleUnlockProfit}
-                >
-                  Показать
-                </Button>
-              </div>
-            </PopoverContent>
-          </Popover>
-        ) : (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="gap-1.5 text-green-600"
-            onClick={() => {
-              setShowProfit(false);
-              sessionStorage.removeItem("forsa-show-profit");
-            }}
-          >
-            <Unlock className="h-3.5 w-3.5" />
-            Скрыть прибыль
-          </Button>
-        )}
     >
       <Dialog open={isProductOpen} onOpenChange={setIsProductOpen}>
         <DialogContent className="max-w-[95vw] max-h-[90vh] flex flex-col overflow-hidden">
@@ -437,7 +361,7 @@ export default function OrdersPage() {
         pendingAppCount={pendingAppCount}
         dealers={dealers}
         fabricStock={fabricStock}
-        showProfit={showCosts && showProfit}
+        showProfit={showCosts}
         onCreate={() => setLocation("/orders/new")}
         onCreateProduct={() => {
           productForm.reset(emptyProduct());

@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from "express";
-import bcrypt from "bcrypt";
+import type { Actor } from "../access";
 import { storage } from "../storage";
 import { logAudit } from "../audit";
 import {
@@ -10,6 +10,7 @@ import {
 
 interface AuthRequest extends Request {
   userId?: string;
+  actor?: Actor;
 }
 
 type AuthMiddleware = (
@@ -329,31 +330,10 @@ export function createFinanceRouter(authMiddleware: AuthMiddleware): Router {
     authMiddleware,
     async (req: AuthRequest, res: Response) => {
       try {
-        const { password } = req.body;
-        const user = await storage.getUser(req.userId!);
-
-        if (!user) {
-          return res.status(401).json({ message: "Пользователь не найден" });
-        }
-
-        // Проверяем пароль отчётов если он установлен
-        if (user.reportPassword) {
-          // Если доступ уже разблокирован в сессии — пропускаем проверку
-          if (!req.session.reportAccessGranted) {
-            // Если передан пароль — проверяем его
-            if (password) {
-              const isValid = await bcrypt.compare(password, user.reportPassword);
-              if (!isValid) {
-                return res.status(403).json({ message: "Неверный пароль" });
-              }
-              // Разблокируем доступ в сессии
-              req.session.reportAccessGranted = true;
-            } else {
-              return res
-                .status(403)
-                .json({ message: "Требуется пароль", requiresPassword: true });
-            }
-          }
+        // Окончательное удаление денежного документа — только собственник
+        // (раньше закрывалось паролем отчётов).
+        if (req.actor && !req.actor.isOwner) {
+          return res.status(403).json({ message: "Окончательно удалить может только собственник" });
         }
 
         const existing = await storage.getFinanceOperation(req.params.id);

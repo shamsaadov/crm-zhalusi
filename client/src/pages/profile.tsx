@@ -9,7 +9,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { parseMoscow } from "@/lib/date";
-import { Loader2, Check, Eye, EyeOff, CalendarDays, CheckCircle2 } from "lucide-react";
+import { Loader2, Check, Eye, EyeOff, CalendarDays } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { PasswordStrength, PasswordHint } from "@/components/password-strength";
@@ -39,14 +39,8 @@ const passwordSchema = z.object({
   path: ["confirmPassword"],
 });
 
-const reportPasswordSchema = z.object({
-  currentPassword: z.string().min(1, "Введите текущий пароль"),
-  reportPassword: z.string().optional(),
-});
-
 type ProfileFormValues = z.infer<typeof profileSchema>;
 type PasswordFormValues = z.infer<typeof passwordSchema>;
-type ReportPasswordFormValues = z.infer<typeof reportPasswordSchema>;
 
 // Компонент Input с возможностью показать/скрыть пароль
 function PasswordInput({ 
@@ -123,14 +117,6 @@ export default function ProfilePage() {
     },
   });
 
-  const reportPasswordForm = useForm<ReportPasswordFormValues>({
-    resolver: zodResolver(reportPasswordSchema),
-    defaultValues: {
-      currentPassword: "",
-      reportPassword: "",
-    },
-  });
-
   const updateProfileMutation = useMutation({
     mutationFn: (data: ProfileFormValues) => apiRequest("PATCH", "/api/profile", data),
     onSuccess: () => {
@@ -164,24 +150,6 @@ export default function ProfilePage() {
     },
   });
 
-  const updateReportPasswordMutation = useMutation({
-    mutationFn: (data: ReportPasswordFormValues) => 
-      apiRequest("POST", "/api/profile/report-password", data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/profile"] });
-      reportPasswordForm.reset();
-      toast({ 
-        title: "Пароль для отчётов обновлён",
-        description: reportPasswordForm.getValues("reportPassword") 
-          ? "Защита отчётов активирована" 
-          : "Защита отчётов отключена",
-      });
-    },
-    onError: (error: Error) => {
-      toast({ title: "Ошибка", description: error.message, variant: "destructive" });
-    },
-  });
-
   const onSubmitProfile = (data: ProfileFormValues) => {
     // Если email изменён, проверяем что пароль введён
     if (emailChanged && !data.currentPassword) {
@@ -195,10 +163,6 @@ export default function ProfilePage() {
 
   const onSubmitPassword = (data: PasswordFormValues) => {
     updatePasswordMutation.mutate(data);
-  };
-
-  const onSubmitReportPassword = (data: ReportPasswordFormValues) => {
-    updateReportPasswordMutation.mutate(data);
   };
 
   if (isLoading) {
@@ -381,69 +345,6 @@ export default function ProfilePage() {
           </CardContent>
         </Card>
 
-        {/* Пароль для отчётов */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Пароль для отчётов</CardTitle>
-            <CardDescription>
-              Защитите отчёты ДДС и Прибыль дополнительным паролем.
-              {profile?.hasReportPassword && (
-                <span className="flex items-center gap-1 text-green-600 dark:text-green-400 mt-1">
-                  <CheckCircle2 className="h-4 w-4" />
-                  Пароль установлен
-                </span>
-              )}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Form {...reportPasswordForm}>
-              <form onSubmit={reportPasswordForm.handleSubmit(onSubmitReportPassword)} className="space-y-4">
-                <FormField
-                  control={reportPasswordForm.control}
-                  name="currentPassword"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Пароль от аккаунта</FormLabel>
-                      <FormControl>
-                        <PasswordInput 
-                          value={field.value} 
-                          onChange={field.onChange}
-                          data-testid="input-account-password-for-report"
-                        />
-                      </FormControl>
-                      <FormDescription>
-                        Требуется для подтверждения
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={reportPasswordForm.control}
-                  name="reportPassword"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{profile?.hasReportPassword ? "Новый пароль для отчётов" : "Пароль для отчётов"}</FormLabel>
-                      <FormControl>
-                        <PasswordInput 
-                          value={field.value || ""} 
-                          onChange={field.onChange}
-                          placeholder="Оставьте пустым для отключения"
-                          data-testid="input-report-password"
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <Button type="submit" disabled={updateReportPasswordMutation.isPending} data-testid="button-save-report-password">
-                  {updateReportPasswordMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                  {profile?.hasReportPassword ? "Обновить" : "Установить"}
-                </Button>
-              </form>
-            </Form>
-          </CardContent>
-        </Card>
       </div>
     </Layout>
   );
