@@ -8,9 +8,11 @@ import { calculateOrderPayments } from "../reports/financial";
 import { loadFinData } from "../reports/load";
 import { notify, notifyDealer } from "../notifications";
 import { statusEvent } from "../whatsapp";
+import { can, currentActor, type Actor } from "../access";
 
 interface AuthRequest extends Request {
   userId?: string;
+  actor?: Actor;
 }
 
 type AuthMiddleware = (
@@ -798,6 +800,10 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
         }
 
         if ("dealerId" in orderData && !orderData.dealerId) orderData.dealerId = null; // пусто — розница
+        // Должность без доступа к себестоимости не видит её и не может стереть:
+        // пустое значение из формы не затирает сохранённое.
+        const hideCosts = req.actor ? !req.actor.rights.costs : false;
+        if (hideCosts && !(parseFloat(orderData.costPrice) > 0)) delete orderData.costPrice;
         const order = await storage.updateOrder(req.params.id, orderData);
 
         if (sashes && Array.isArray(sashes)) {
@@ -819,6 +825,8 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
                     productionStatus: prev.productionStatus,
                     productionSentAt: prev.productionSentAt,
                     productionReadyAt: prev.productionReadyAt,
+                    productionReadyBy: prev.productionReadyBy,
+                    ...(hideCosts && !(parseFloat(sash.sashCost) > 0) ? { sashCost: prev.sashCost } : {}),
                   }
                 : {}),
             } as typeof orderSashesTable.$inferInsert);
@@ -2050,6 +2058,7 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
         select s.id, s.order_id as "orderId", s.width, s.height, s.control_side as "controlSide",
           s.room, s.room_name as "roomName", s.production_status as "productionStatus",
           to_char(s.production_sent_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "sentAt", to_char(s.production_ready_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "readyAt",
+          s.production_ready_by as "readyBy",
           coalesce(sy.name, s.system_name) as "systemName",
           coalesce(f.name, s.fabric_name) as "fabricName",
           f.fabric_type as "fabricType",
@@ -2069,7 +2078,10 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
           and s.production_status is not null and o.status <> 'Отгружен'
         order by o.order_number, s.room, s.production_sent_at, s.id
       `);
-      res.json(r.rows);
+      // Суммы заказов видят только те, кому открыты продажи (табло цеха — нет).
+      const actor = req.actor;
+      const showMoney = !actor || actor.isOwner || can(actor.rights, "sales", "view");
+      res.json(showMoney ? r.rows : r.rows.map(({ salePrice: _hidden, ...row }: Record<string, unknown>) => row));
     } catch (error) {
       console.error(`[${req.method} ${req.path}]`, error);
       res.status(500).json({ message: "Ошибка сервера" });
@@ -2155,12 +2167,19 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
     const target = prod.filter(
       (s) => s.productionStatus === "in_work" && (sashIds === "all" || sashIds.includes(s.id))
     );
-    if (!target.length) return reply(400, { message: "Нет изделий в работе для отметки" });
+    if (!target.length) {
+      // Повторное нажатие (двойной тап на планшете, плохой Wi-Fi) — не ошибка.
+      const already = prod.filter((s) => sashIds === "all" || sashIds.includes(s.id));
+      if (already.length && already.every((s) => s.productionStatus === "ready")) {
+        return reply(200, { ready: 0, already: true, orderReady: prod.every((s) => s.productionStatus === "ready") });
+      }
+      return reply(400, { message: "Нет изделий в работе для отметки" });
+    }
     const ids = target.map((s) => s.id);
 
     await db
       .update(orderSashesTable)
-      .set({ productionStatus: "ready", productionReadyAt: new Date() })
+      .set({ productionStatus: "ready", productionReadyAt: new Date(), productionReadyBy: currentActor()?.name ?? null })
       .where(and(eq(orderSashesTable.orderId, orderId), inArray(orderSashesTable.id, ids)));
 
     const readyCount = prod.filter((s) => s.productionStatus === "ready").length + ids.length;
@@ -2170,7 +2189,7 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
         // Материалов не хватило — готовность не фиксируем.
         await db
           .update(orderSashesTable)
-          .set({ productionStatus: "in_work", productionReadyAt: null })
+          .set({ productionStatus: "in_work", productionReadyAt: null, productionReadyBy: null })
           .where(and(eq(orderSashesTable.orderId, orderId), inArray(orderSashesTable.id, ids)));
         return r;
       }
@@ -2214,7 +2233,7 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
       }
       await db
         .update(orderSashesTable)
-        .set({ productionStatus: "in_work", productionReadyAt: null })
+        .set({ productionStatus: "in_work", productionReadyAt: null, productionReadyBy: null })
         .where(eq(orderSashesTable.id, sash.id));
       if (order.status === "Готов") {
         await storage.updateOrder(order.id, { status: "В производстве" });

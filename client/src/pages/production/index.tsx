@@ -24,6 +24,7 @@ interface Row {
   productionStatus: "in_work" | "ready";
   sentAt: string | null;
   readyAt: string | null;
+  readyBy?: string | null;
   systemName: string | null;
   fabricName: string | null;
   fabricType: string | null;
@@ -407,7 +408,10 @@ export default function ProductionPage({ mode }: { mode: "work" | "ready" }) {
                                       {r.fabricType === "zebra" && <span className="ues-muted"> · зебра</span>}
                                     </td>
                                     <td>{r.controlSide || "—"}</td>
-                                    <td className="tabular-nums">{dateTime(mode === "work" ? r.sentAt : r.readyAt)}</td>
+                                    <td className="tabular-nums">
+                                      {dateTime(mode === "work" ? r.sentAt : r.readyAt)}
+                                      {mode === "ready" && r.readyBy && <div className="ues-muted text-[11.5px]">{r.readyBy}</div>}
+                                    </td>
                                     <td className="text-right">
                                       {mode === "work" ? (
                                         <button

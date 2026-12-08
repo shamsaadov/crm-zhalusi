@@ -65,11 +65,13 @@ export default function LoginPage() {
                 name="email"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Email</FormLabel>
+                    <FormLabel>Email или логин</FormLabel>
                     <FormControl>
                       <Input 
-                        type="email" 
-                        placeholder="your@email.com" 
+                        type="text" 
+                        autoCapitalize="none"
+                        autoComplete="username"
+                        placeholder="your@email.com или логин" 
                         data-testid="input-email"
                         {...field} 
                       />

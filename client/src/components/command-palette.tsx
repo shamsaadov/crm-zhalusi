@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useAccess } from "@/lib/access";
 import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -93,6 +94,7 @@ function OrderQuickView({
   onClose: () => void;
 }) {
   const profit = parseFloat(order.salePrice?.toString() || "0") - parseFloat(order.costPrice?.toString() || "0");
+  const { showCosts } = useAccess();
 
   return (
     <div className="space-y-4">
@@ -128,16 +130,20 @@ function OrderQuickView({
           <p className="text-sm text-muted-foreground">Продажа</p>
           <p className="font-medium font-mono">{formatCurrency(order.salePrice)}</p>
         </div>
-        <div>
-          <p className="text-sm text-muted-foreground">Себестоимость</p>
-          <p className="font-medium font-mono">{formatCurrency(order.costPrice)}</p>
-        </div>
-        <div>
-          <p className="text-sm text-muted-foreground">Прибыль</p>
-          <p className={`font-medium font-mono ${profit >= 0 ? "text-green-600" : "text-red-600"}`}>
-            {profit >= 0 ? "+" : ""}{formatCurrency(profit)}
-          </p>
-        </div>
+        {showCosts && (
+          <div>
+            <p className="text-sm text-muted-foreground">Себестоимость</p>
+            <p className="font-medium font-mono">{formatCurrency(order.costPrice)}</p>
+          </div>
+        )}
+        {showCosts && (
+          <div>
+            <p className="text-sm text-muted-foreground">Прибыль</p>
+            <p className={`font-medium font-mono ${profit >= 0 ? "text-green-600" : "text-red-600"}`}>
+              {profit >= 0 ? "+" : ""}{formatCurrency(profit)}
+            </p>
+          </div>
+        )}
         <div>
           <p className="text-sm text-muted-foreground">Оплачено</p>
           <p className="font-medium font-mono">{formatCurrency(order.paidAmount)}</p>
@@ -365,6 +371,7 @@ function SupplierQuickView({
 }
 
 export function CommandPalette() {
+  const { canPath, can } = useAccess();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [, setLocation] = useLocation();
@@ -387,7 +394,7 @@ export function CommandPalette() {
   const { data: searchResults } = useQuery<SearchResults>({
     queryKey: ["/api/search", search],
     queryFn: async () => {
-      if (!search.trim() || search.length < 2) {
+      if (!search.trim() || search.length < 2 || !can("sales")) {
         return { orders: [], dealers: [], suppliers: [] };
       }
       const res = await fetch(`/api/search?q=${encodeURIComponent(search)}`, {
@@ -529,7 +536,7 @@ export function CommandPalette() {
 
           {/* Навигация */}
           <CommandGroup heading="Навигация">
-            {navigationItems.map((item) => (
+            {navigationItems.filter((item) => canPath(item.href)).map((item) => (
               <CommandItem
                 key={item.href}
                 value={`${item.name} ${item.keywords.join(" ")}`}

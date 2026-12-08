@@ -1,4 +1,5 @@
 import { storage } from "./storage";
+import { currentActor } from "./access";
 
 export async function logAudit(params: {
   userId: string;
@@ -22,6 +23,9 @@ export async function logAudit(params: {
       entityId: params.entityId,
       changes,
       metadata: params.metadata ? JSON.stringify(params.metadata) : null,
+      // Кто сделал: сотрудник или табло цеха (владелец — тоже записывается по имени).
+      actorId: currentActor()?.id ?? null,
+      actorName: currentActor()?.name ?? null,
     });
   } catch (error) {
     console.error("Audit log error:", error);

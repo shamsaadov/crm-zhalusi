@@ -1,4 +1,4 @@
-import { Switch, Route, Redirect } from "wouter";
+import { Switch, Route, Redirect, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -51,7 +51,11 @@ import PnlReportPage from "@/pages/reports/pnl";
 import CashFlowReportPage from "@/pages/reports/cash-flow";
 import BalanceReportPage from "@/pages/reports/balance";
 import { WorkspaceTabsProvider } from "@/lib/workspace-tabs";
-import { Loader2 } from "lucide-react";
+import StaffSettingsPage from "@/pages/settings/staff";
+import ShopBoardPage from "@/pages/shop";
+import { useAccess } from "@/lib/access";
+import { Layout } from "@/components/layout";
+import { Loader2, Lock } from "lucide-react";
 
 function ProtectedRoute({ component: Component }: { component: React.ComponentType }) {
   const { user, isLoading } = useAuth();
@@ -68,13 +72,38 @@ function ProtectedRoute({ component: Component }: { component: React.ComponentTy
     return <Redirect to="/login" />;
   }
 
+  return <AllowedPage component={Component} />;
+}
+
+function AllowedPage({ component: Component }: { component: React.ComponentType }) {
+  const [location] = useLocation();
+  const { canPath, can } = useAccess();
   return (
     <>
       <CommandPalette />
-      <ChatWidget />
-      <Component />
+      {can("reports") && <ChatWidget />}
+      {canPath(location) ? <Component /> : <NoAccessPage />}
     </>
   );
+}
+
+function NoAccessPage() {
+  return (
+    <Layout title="Нет доступа">
+      <div className="flex max-w-xl items-start gap-3 rounded-md border border-[var(--ues-border)] bg-[var(--ues-surface,#fff)] p-5 text-[13px]">
+        <Lock className="mt-0.5 h-5 w-5 shrink-0 text-[var(--ues-muted)]" />
+        <div>
+          <div className="mb-1 font-semibold text-[var(--ues-text)]">Этот раздел вашей должности недоступен</div>
+          <div className="text-[var(--ues-muted)]">Если он нужен для работы — попросите собственника открыть доступ.</div>
+        </div>
+      </div>
+    </Layout>
+  );
+}
+
+function HomeRedirect() {
+  const { homePath } = useAccess();
+  return <Redirect to={homePath()} />;
 }
 
 function PublicRoute({ component: Component }: { component: React.ComponentType }) {
@@ -89,7 +118,7 @@ function PublicRoute({ component: Component }: { component: React.ComponentType 
   }
 
   if (user) {
-    return <Redirect to="/orders" />;
+    return <HomeRedirect />;
   }
 
   return <Component />;
@@ -101,6 +130,7 @@ function Router() {
       <Route path="/login">
         <PublicRoute component={LoginPage} />
       </Route>
+      <Route path="/shop" component={ShopBoardPage} />
       <Route path="/register">
         <PublicRoute component={RegisterPage} />
       </Route>
@@ -185,6 +215,9 @@ function Router() {
       <Route path="/settings/deletions">
         <ProtectedRoute component={DeletionsPage} />
       </Route>
+      <Route path="/settings/staff">
+        <ProtectedRoute component={StaffSettingsPage} />
+      </Route>
       <Route path="/settings/whatsapp">
         <ProtectedRoute component={WhatsappSettingsPage} />
       </Route>
@@ -225,7 +258,7 @@ function Router() {
         <ProtectedRoute component={ProfilePage} />
       </Route>
       <Route path="/">
-        <Redirect to="/dashboard" />
+        <ProtectedRoute component={HomeRedirect} />
       </Route>
       <Route component={NotFound} />
     </Switch>

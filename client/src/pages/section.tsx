@@ -3,12 +3,12 @@
 import { Link, useParams } from "wouter";
 import { ChevronRight } from "lucide-react";
 import { Layout } from "@/components/layout";
-import { sectionByKey } from "@/lib/navigation";
+import { useNavSections } from "@/lib/navigation";
 import NotFound from "@/pages/not-found";
 
 export default function SectionPage() {
   const { key } = useParams<{ key: string }>();
-  const section = sectionByKey(key ?? "");
+  const section = useNavSections().find((s) => s.key === key);
   if (!section || section.groups.length === 0) return <NotFound />;
 
   return (

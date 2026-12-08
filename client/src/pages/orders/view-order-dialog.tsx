@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useAccess } from "@/lib/access";
 import {
   Dialog,
   DialogContent,
@@ -72,6 +73,7 @@ export function ViewOrderDialog({
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const [isRecalculating, setIsRecalculating] = useState(false);
+  const { showCosts } = useAccess();
 
   // Ткани заказа без цены за м² — себестоимость по ним считается как 0,
   // поэтому показываем предупреждение и блокируем отгрузку на сервере.
@@ -280,12 +282,15 @@ export function ViewOrderDialog({
                   {formatCurrency(order.salePrice)}
                 </p>
               </div>
+              {showCosts && (
               <div>
                 <p className="text-sm text-muted-foreground">Себестоимость</p>
                 <p className="font-medium">
                   {formatCurrency(order.costPrice)}
                 </p>
               </div>
+              )}
+              {showCosts && (
               <div>
                 <p className="text-sm text-muted-foreground">Прибыль</p>
                 <BalanceBadge
@@ -295,6 +300,7 @@ export function ViewOrderDialog({
                   }
                 />
               </div>
+              )}
             </div>
             {order.comment && (
               <>

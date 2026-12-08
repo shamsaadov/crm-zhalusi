@@ -43,7 +43,10 @@ import {
   Truck,
   Factory,
   CircleCheckBig,
+  ShieldCheck,
 } from "lucide-react";
+import { useMemo } from "react";
+import { useAccess } from "@/lib/access";
 
 export interface NavItem {
   title: string;
@@ -234,6 +237,7 @@ export const NAV_SECTIONS: NavSection[] = [
       {
         title: "Администрирование",
         items: [
+          { title: "Сотрудники и доступ", path: "/settings/staff", icon: ShieldCheck, description: "Менеджеры, должности, табло цеха" },
           { title: "Помеченные на удаление", path: "/settings/deletions", icon: Trash2, description: "Восстановление и окончательное удаление" },
           { title: "WhatsApp", path: "/settings/whatsapp", icon: MessageCircle, description: "Уведомления дилерам через Wappi" },
         ],
@@ -257,7 +261,7 @@ export const NAV_SECTIONS: NavSection[] = [
 
 /** Пути, которые не открываются вкладкой (навигационные страницы, как разделы в УЭС). */
 export function isNavigationPath(path: string) {
-  return path.startsWith("/section/") || path === "/dashboard" || path === "/lists";
+  return path === "/" || path.startsWith("/section/") || path === "/dashboard" || path === "/lists";
 }
 
 function pathOnly(path: string) {
@@ -288,4 +292,22 @@ export function sectionForPath(path: string): NavSection | undefined {
 
 export function sectionByKey(key: string) {
   return NAV_SECTIONS.find((s) => s.key === key);
+}
+
+/** Разделы и пункты меню, доступные текущему сотруднику. */
+export function useNavSections(): NavSection[] {
+  const { access, canPath, canNavSection } = useAccess();
+  return useMemo(
+    () =>
+      NAV_SECTIONS.filter((s) => canNavSection(s.key))
+        .map((s) => ({
+          ...s,
+          groups: s.groups
+            .map((g) => ({ ...g, items: g.items.filter((i) => canPath(i.path)) }))
+            .filter((g) => g.items.length > 0),
+        }))
+        .filter((s) => s.groups.length > 0 || !s.path.startsWith("/section/")),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [access],
+  );
 }

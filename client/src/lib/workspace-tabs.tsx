@@ -124,7 +124,7 @@ export function WorkspaceTabsProvider({ children }: { children: React.ReactNode 
         if (!opts?.silent && path === currentFullPath()) {
           // Закрыли активную — переходим на соседнюю вкладку или на главную.
           const neighbour = next[i] ?? next[i - 1];
-          setTimeout(() => navigate(neighbour ? neighbour.path : "/dashboard"), 0);
+          setTimeout(() => navigate(neighbour ? neighbour.path : "/"), 0);
         }
         return next;
       });
@@ -134,7 +134,7 @@ export function WorkspaceTabsProvider({ children }: { children: React.ReactNode 
 
   const closeAll = useCallback(() => {
     setTabs(() => []);
-    if (!isNavigationPath(currentFullPath())) navigate("/dashboard");
+    if (!isNavigationPath(currentFullPath())) navigate("/");
   }, [navigate]);
 
   const move = useCallback((from: number, to: number) => {

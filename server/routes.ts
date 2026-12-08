@@ -19,6 +19,7 @@ import {
   suppliers,
   orders,
   financeOperations,
+  users as usersTable,
 } from "@shared/schema";
 import { db } from "./db";
 import { isNull, eq, and, sql, desc, sum } from "drizzle-orm";
@@ -35,6 +36,8 @@ import { createFinancialReportsRouter } from "./routes/financial-reports";
 import { createDeletionsRouter } from "./routes/deletions";
 import { createWhatsappRouter } from "./routes/whatsapp";
 import { createCoefficientGridsRouter } from "./routes/coefficient-grids";
+import { createStaffRouter } from "./routes/staff";
+import { type Actor, actorForShopCode, actorForUser, checkAccess, publicActor, runAsActor, stripCosts } from "./access";
 import { initCoefficientGrids } from "./coefficient-grids";
 
 if (!process.env.SESSION_SECRET) {
@@ -60,6 +63,7 @@ const pgPool = new pg.Pool({
 
 interface AuthRequest extends Request {
   userId?: string;
+  actor?: Actor;
 }
 
 declare module "express-session" {
@@ -69,18 +73,45 @@ declare module "express-session" {
   }
 }
 
-// Authentication middleware
-function authMiddleware(req: AuthRequest, res: Response, next: NextFunction) {
-  const token = req.session?.token;
-  if (!token) {
-    return res.status(401).json({ message: "Не авторизован" });
-  }
+// Authentication middleware.
+// Владелец, сотрудник (сессия) или табло цеха (заголовок X-Shop-Code).
+// req.userId — владелец данных (все запросы к базе идут по нему, как раньше),
+// req.actor — кто действует и с какими правами (как должности в УЭС).
+async function authMiddleware(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as { userId: string };
-    req.userId = decoded.userId;
-    next();
-  } catch {
-    return res.status(401).json({ message: "Неверный токен" });
+    let actor: Actor | null = null;
+    const shopCode = req.get("x-shop-code");
+    if (shopCode) {
+      actor = await actorForShopCode(shopCode);
+      if (!actor) return res.status(401).json({ message: "Табло отключено или код неверный", shop: true });
+    } else {
+      const token = req.session?.token;
+      if (!token) return res.status(401).json({ message: "Не авторизован" });
+      let decoded: { userId: string };
+      try {
+        decoded = jwt.verify(token, JWT_SECRET) as { userId: string };
+      } catch {
+        return res.status(401).json({ message: "Неверный токен" });
+      }
+      actor = await actorForUser(decoded.userId);
+      if (!actor) return res.status(401).json({ message: "Доступ отключён" });
+    }
+
+    const apiPath = req.originalUrl.split("?")[0].replace(/^\/api/, "");
+    const denied = checkAccess(actor, req.method, apiPath);
+    if (denied) return res.status(403).json({ message: denied });
+
+    req.userId = actor.ownerUserId;
+    req.actor = actor;
+    if (!actor.rights.costs) {
+      // Себестоимость и прибыль не уходят тем, кому их не видно.
+      const json = res.json.bind(res);
+      res.json = (body: unknown) => json(stripCosts(actor, body));
+    }
+    runAsActor(actor, () => next());
+  } catch (error) {
+    console.error("Auth error:", error);
+    res.status(500).json({ message: "Ошибка сервера" });
   }
 }
 
@@ -156,22 +187,28 @@ export async function registerRoutes(
       }
 
       const { email, password } = parsed.data;
-      const user = await storage.getUserByEmail(email);
+      // Владелец входит по email, сотрудник — по логину (хранится в том же поле).
+      const user = (await storage.getUserByEmail(email)) ?? (await storage.getUserByEmail(email.toLowerCase()));
       if (!user) {
-        return res.status(401).json({ message: "Неверный email или пароль" });
+        return res.status(401).json({ message: "Неверный логин или пароль" });
       }
 
       const valid = await bcrypt.compare(password, user.password);
       if (!valid) {
-        return res.status(401).json({ message: "Неверный email или пароль" });
+        return res.status(401).json({ message: "Неверный логин или пароль" });
+      }
+      const actor = await actorForUser(user.id);
+      if (!actor) {
+        return res.status(403).json({ message: "Доступ отключён. Обратитесь к руководителю." });
       }
 
       const token = jwt.sign({ userId: user.id }, JWT_SECRET, {
         expiresIn: "7d",
       });
       (req.session as any).token = token;
+      await db.update(usersTable).set({ lastLoginAt: new Date() }).where(eq(usersTable.id, user.id));
 
-      res.json({ user: { id: user.id, email: user.email, name: user.name } });
+      res.json({ user: { id: user.id, email: user.email, name: user.name, access: publicActor(actor) } });
     } catch (error) {
       console.error("Login error:", error);
       res.status(500).json({ message: "Ошибка сервера" });
@@ -193,11 +230,15 @@ export async function registerRoutes(
     authMiddleware,
     async (req: AuthRequest, res: Response) => {
       try {
-        const user = await storage.getUser(req.userId!);
+        const actor = req.actor!;
+        if (actor.kind === "device") {
+          return res.json({ user: { id: actor.id, email: "", name: actor.name, access: publicActor(actor) } });
+        }
+        const user = await storage.getUser(actor.id);
         if (!user) {
           return res.status(401).json({ message: "Пользователь не найден" });
         }
-        res.json({ user: { id: user.id, email: user.email, name: user.name } });
+        res.json({ user: { id: user.id, email: user.email, name: user.name, access: publicActor(actor) } });
       } catch (error) {
         console.error(`[${req.method} ${req.path}]`, error);
         res.status(500).json({ message: "Ошибка сервера" });
@@ -627,7 +668,7 @@ export async function registerRoutes(
     authMiddleware,
     async (req: AuthRequest, res: Response) => {
       try {
-        const user = await storage.getUser(req.userId!);
+        const user = await storage.getUser(req.actor!.id);
         if (!user) {
           return res.status(404).json({ message: "Пользователь не найден" });
         }
@@ -651,7 +692,7 @@ export async function registerRoutes(
     async (req: AuthRequest, res: Response) => {
       try {
         const { email, name, currentPassword, newPassword } = req.body;
-        const user = await storage.getUser(req.userId!);
+        const user = await storage.getUser(req.actor!.id);
         if (!user) {
           return res.status(404).json({ message: "Пользователь не найден" });
         }
@@ -660,6 +701,9 @@ export async function registerRoutes(
         
         // Проверка пароля при смене email
         if (email && email !== user.email) {
+          if (!req.actor!.isOwner) {
+            return res.status(403).json({ message: "Логин сотрудника меняет собственник" });
+          }
           if (!currentPassword) {
             return res.status(400).json({ message: "Введите текущий пароль для смены email" });
           }
@@ -683,7 +727,7 @@ export async function registerRoutes(
           updateData.password = await bcrypt.hash(newPassword, SALT_ROUNDS);
         }
 
-        const updated = await storage.updateUser(req.userId!, updateData);
+        const updated = await storage.updateUser(user.id, updateData);
         res.json({
           id: updated?.id,
           email: updated?.email,
@@ -703,7 +747,10 @@ export async function registerRoutes(
     async (req: AuthRequest, res: Response) => {
       try {
         const { reportPassword, currentPassword } = req.body;
-        const user = await storage.getUser(req.userId!);
+        if (!req.actor!.isOwner) {
+          return res.status(403).json({ message: "Пароль отчётов задаёт собственник" });
+        }
+        const user = await storage.getUser(req.actor!.id);
         if (!user) {
           return res.status(404).json({ message: "Пользователь не найден" });
         }
@@ -720,7 +767,7 @@ export async function registerRoutes(
         const hashedPassword = reportPassword
           ? await bcrypt.hash(reportPassword, SALT_ROUNDS)
           : null;
-        await storage.updateUser(req.userId!, {
+        await storage.updateUser(user.id, {
           reportPassword: hashedPassword,
         });
         res.json({ success: true });
@@ -2160,6 +2207,9 @@ ${dbContext}`,
 
   // Уведомления дилерам в WhatsApp через Wappi (как в УЭС)
   app.use("/api", createWhatsappRouter(authMiddleware));
+
+  // Сотрудники, должности и табло цеха (как роли в УЭС)
+  app.use("/api", createStaffRouter(authMiddleware));
 
   // Справочник «Коэффициенты»: таблица из базы вместо зашитой в код
   app.use("/api", createCoefficientGridsRouter(authMiddleware));

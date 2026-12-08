@@ -23,6 +23,12 @@ export const users = pgTable("users", {
   name: text("name"),
   reportPassword: text("report_password"),
   createdAt: timestamp("created_at").defaultNow(),
+  // Сотрудник владельца (как должности в УЭС): данные — владельца, права — по должности.
+  // NULL — это сам владелец со всеми правами.
+  ownerId: varchar("owner_id"),
+  positionId: varchar("position_id"),
+  isActive: boolean("is_active").notNull().default(true),
+  lastLoginAt: timestamp("last_login_at"),
 });
 
 export const insertUserSchema = createInsertSchema(users).pick({
@@ -405,6 +411,7 @@ export const orderSashes = pgTable("order_sashes", {
   productionStatus: text("production_status"),
   productionSentAt: timestamp("production_sent_at"),
   productionReadyAt: timestamp("production_ready_at"),
+  productionReadyBy: text("production_ready_by"),
 });
 
 export const orderSashesRelations = relations(orderSashes, ({ one }) => ({
@@ -660,6 +667,9 @@ export const auditLogs = pgTable("audit_logs", {
   changes: text("changes"),
   metadata: text("metadata"),
   createdAt: timestamp("created_at").defaultNow(),
+  // Кто именно сделал (сотрудник или табло цеха); userId — владелец данных.
+  actorId: varchar("actor_id"),
+  actorName: text("actor_name"),
 });
 
 export const auditLogsRelations = relations(auditLogs, ({ one }) => ({
@@ -888,9 +898,10 @@ export type InsertMeasurementPhoto = z.infer<
 export type MeasurementPhoto = typeof measurementPhotos.$inferSelect;
 
 // Auth schemas for validation
+// Вход: email владельца или логин сотрудника.
 export const loginSchema = z.object({
-  email: z.string().email("Некорректный email"),
-  password: z.string().min(6, "Пароль должен быть не менее 6 символов"),
+  email: z.string().trim().min(2, "Введите email или логин"),
+  password: z.string().min(1, "Введите пароль"),
 });
 
 export const registerSchema = z.object({
@@ -1040,6 +1051,38 @@ export const coefficientGrids = pgTable("coefficient_grids", {
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 export type CoefficientGrid = typeof coefficientGrids.$inferSelect;
+
+// Должности сотрудников: права по разделам (нет / смотрит / меняет), как в УЭС.
+export const positions = pgTable("positions", {
+  id: varchar("id")
+    .primaryKey()
+    .default(sql`gen_random_uuid()`),
+  ownerUserId: varchar("owner_user_id")
+    .notNull()
+    .references(() => users.id),
+  name: text("name").notNull(),
+  rights: jsonb("rights").$type<Record<string, string | boolean>>().notNull().default({}),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+export type Position = typeof positions.$inferSelect;
+
+// Табло цеха: планшет подключается кодом (в базе только хеш), код можно отозвать.
+export const shopDevices = pgTable("shop_devices", {
+  id: varchar("id")
+    .primaryKey()
+    .default(sql`gen_random_uuid()`),
+  ownerUserId: varchar("owner_user_id")
+    .notNull()
+    .references(() => users.id),
+  name: text("name").notNull(),
+  codeHash: text("code_hash").notNull(),
+  codeHint: text("code_hint"),
+  createdAt: timestamp("created_at").defaultNow(),
+  lastSeenAt: timestamp("last_seen_at"),
+  revokedAt: timestamp("revoked_at"),
+});
+export type ShopDevice = typeof shopDevices.$inferSelect;
 
 // Device tokens for mobile push notifications (APNs / FCM).
 // Tokens are unique device-app pairs and may rebind to a different dealer/user

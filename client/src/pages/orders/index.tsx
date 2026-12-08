@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
+import { useAccess } from "@/lib/access";
 import { useLocation, useSearch } from "wouter";
 import { useQuery, useMutation, useInfiniteQuery } from "@tanstack/react-query";
 import { Layout } from "@/components/layout";
@@ -76,6 +77,7 @@ export default function OrdersPage() {
   const [showProfit, setShowProfit] = useState(() => sessionStorage.getItem("forsa-show-profit") === "true");
   const [profitPasswordInput, setProfitPasswordInput] = useState("");
   const [profitUnlocking, setProfitUnlocking] = useState(false);
+  const { showCosts } = useAccess();
 
   // Data fetching
   const {
@@ -353,7 +355,7 @@ export default function OrdersPage() {
       title="Заказы покупателей"
       caption="Журнал документов · ЗП"
       wide
-      actions={!showProfit ? (
+      actions={!showCosts ? undefined : !showProfit ? (
           <Popover>
             <PopoverTrigger asChild>
               <Button variant="outline" size="sm" className="gap-1.5">
@@ -435,7 +437,7 @@ export default function OrdersPage() {
         pendingAppCount={pendingAppCount}
         dealers={dealers}
         fabricStock={fabricStock}
-        showProfit={showProfit}
+        showProfit={showCosts && showProfit}
         onCreate={() => setLocation("/orders/new")}
         onCreateProduct={() => {
           productForm.reset(emptyProduct());

@@ -38,6 +38,7 @@ interface AuditLog {
   changes: string | null;
   metadata: string | null;
   createdAt: string;
+  actorName?: string | null;
   entityDisplayName: string;
   resolvedIds: Record<string, string>;
 }
@@ -309,6 +310,7 @@ export default function AuditLogPage() {
                           </div>
                           <span className="text-xs text-muted-foreground">
                             {config.label}
+                            {log.actorName ? ` · ${log.actorName}` : ""}
                           </span>
                         </div>
 

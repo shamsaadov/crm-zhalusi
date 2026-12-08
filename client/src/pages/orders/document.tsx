@@ -23,6 +23,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { fmtDate, fmtMoney } from "@/components/ues/report-kit";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
+import { useAccess } from "@/lib/access";
 import { apiRequest, ApiError, queryClient } from "@/lib/queryClient";
 import { currentFullPath, useWorkspaceTabs } from "@/lib/workspace-tabs";
 import { cn } from "@/lib/utils";
@@ -78,6 +79,7 @@ export default function OrderDocumentPage() {
   const search = useSearch();
   const { toast } = useToast();
   const { user } = useAuth();
+  const { showCosts } = useAccess();
   const { close } = useWorkspaceTabs();
   const [view, setView] = useState<"main" | "related">("main");
   const [sendOpen, setSendOpen] = useState(false);
@@ -432,9 +434,11 @@ export default function OrderDocumentPage() {
                   <Scissors className="mr-2 h-4 w-4" />
                   Раскрой ткани
                 </DropdownMenuItem>
-                <DropdownMenuItem disabled={product} onClick={() => setCostOpen(true)}>
-                  Расчёт себестоимости
-                </DropdownMenuItem>
+                {showCosts && (
+                  <DropdownMenuItem disabled={product} onClick={() => setCostOpen(true)}>
+                    Расчёт себестоимости
+                  </DropdownMenuItem>
+                )}
                 {!isNew && (
                   <>
                     <DropdownMenuSeparator />
@@ -616,11 +620,13 @@ export default function OrderDocumentPage() {
                     </button>
                   )}
                 </div>
-                <div>
-                  <span>Себестоимость</span>
-                  <b className="tabular-nums">{fmtMoney(costPrice)}</b>
-                </div>
-                {showProfit && (
+                {showCosts && (
+                  <div>
+                    <span>Себестоимость</span>
+                    <b className="tabular-nums">{fmtMoney(costPrice)}</b>
+                  </div>
+                )}
+                {showCosts && showProfit && (
                   <div>
                     <span>Прибыль</span>
                     <b className={cn("tabular-nums", salePrice - costPrice < 0 && "text-[var(--ues-danger)]")}>{fmtMoney(salePrice - costPrice)}</b>

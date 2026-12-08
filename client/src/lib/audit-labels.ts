@@ -16,6 +16,10 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
   cashbox: "Касса",
   expense_type: "Тип расхода",
   multiplier: "Множитель",
+  staff: "Сотрудник",
+  position: "Должность",
+  shop_device: "Табло цеха",
+  coefficient_grid: "Коэффициенты",
 };
 
 export const ACTION_CONFIG: Record<

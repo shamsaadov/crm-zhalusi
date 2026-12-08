@@ -26,7 +26,8 @@ import {
 import { NotificationBell } from "@/components/notification-bell";
 import { useAuth } from "@/lib/auth";
 import { useTheme } from "@/lib/theme";
-import { NAV_SECTIONS, isNavigationPath, sectionForPath, type NavItem } from "@/lib/navigation";
+import { isNavigationPath, sectionForPath, useNavSections, type NavItem } from "@/lib/navigation";
+import { useAccess } from "@/lib/access";
 import { currentFullPath, useRegisterTab, useWorkspaceTabs } from "@/lib/workspace-tabs";
 import { cn } from "@/lib/utils";
 
@@ -130,13 +131,14 @@ export function Layout({ children, title, caption, actions, wide }: LayoutProps)
 function Header({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const { access, homePath } = useAccess();
 
   return (
     <header className="ues-header z-50 flex shrink-0 items-center gap-1.5 px-2">
       <button className="ues-header-btn" onClick={onToggleSidebar} title="Меню" data-testid="button-sidebar-toggle">
         <Menu className="h-4 w-4" />
       </button>
-      <Link href="/dashboard" className="mr-1 flex items-center gap-2 pl-1 pr-2">
+      <Link href={homePath()} className="mr-1 flex items-center gap-2 pl-1 pr-2">
         <span className="ues-logo">Ж</span>
         <span className="hidden text-[13px] font-bold tracking-wide sm:inline">Жалюзи</span>
       </Link>
@@ -172,7 +174,9 @@ function Header({ onToggleSidebar }: { onToggleSidebar: () => void }) {
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
-          <DropdownMenuLabel className="truncate font-normal text-muted-foreground">{user?.email}</DropdownMenuLabel>
+          <DropdownMenuLabel className="truncate font-normal text-muted-foreground">
+            {access && !access.isOwner ? access.positionName || "Сотрудник" : user?.email}
+          </DropdownMenuLabel>
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild>
             <Link href="/profile" data-testid="nav-profile">
@@ -262,6 +266,7 @@ function Sidebar({ className }: { className?: string }) {
   const path = currentFullPath();
   const active = sectionForPath(path);
 
+  const NAV_SECTIONS = useNavSections();
   const q = query.trim().toLowerCase();
   const results = useMemo(() => {
     if (!q) return null;
@@ -278,7 +283,7 @@ function Sidebar({ className }: { className?: string }) {
       }
     }
     return { sections, items };
-  }, [q]);
+  }, [q, NAV_SECTIONS]);
 
   const sectionsToShow = results ? results.sections : NAV_SECTIONS;
 
