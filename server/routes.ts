@@ -1,6 +1,7 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import https from "https";
+import { execSync } from "child_process";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import bcrypt from "bcrypt";
@@ -33,11 +34,23 @@ import { createOrdersRouter } from "./routes/orders";
 import { createFinancialReportsRouter } from "./routes/financial-reports";
 import { createDeletionsRouter } from "./routes/deletions";
 import { createWhatsappRouter } from "./routes/whatsapp";
+import { createCoefficientGridsRouter } from "./routes/coefficient-grids";
+import { initCoefficientGrids } from "./coefficient-grids";
 
 if (!process.env.SESSION_SECRET) {
   throw new Error("SESSION_SECRET environment variable is required");
 }
 const JWT_SECRET = process.env.SESSION_SECRET;
+// Версия кода: commit из git на момент запуска сервера (на проде — тот, что выложен).
+const APP_VERSION = (() => {
+  try {
+    const run = (cmd: string) => execSync(cmd, { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+    return { commit: run("git rev-parse HEAD"), date: run("git log -1 --format=%cI"), startedAt: new Date().toISOString() };
+  } catch {
+    return { commit: "unknown", date: null, startedAt: new Date().toISOString() };
+  }
+})();
+
 const SALT_ROUNDS = 10;
 
 const PgSession = connectPgSimple(session);
@@ -163,6 +176,11 @@ export async function registerRoutes(
       console.error("Login error:", error);
       res.status(500).json({ message: "Ошибка сервера" });
     }
+  });
+
+  // Какая версия кода работает на сервере — проверяется после каждой выкладки (скилл crm-production-release).
+  app.get("/api/version", (_req: Request, res: Response) => {
+    res.json(APP_VERSION);
   });
 
   app.post("/api/auth/logout", (req: Request, res: Response) => {
@@ -2142,6 +2160,10 @@ ${dbContext}`,
 
   // Уведомления дилерам в WhatsApp через Wappi (как в УЭС)
   app.use("/api", createWhatsappRouter(authMiddleware));
+
+  // Справочник «Коэффициенты»: таблица из базы вместо зашитой в код
+  app.use("/api", createCoefficientGridsRouter(authMiddleware));
+  await initCoefficientGrids();
 
   // Periodic notification generation (every 30 minutes)
   setInterval(() => {

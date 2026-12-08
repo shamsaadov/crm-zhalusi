@@ -746,3 +746,19 @@ body {
 .ues-kind-tag.is-fabric { background: var(--ues-primary-soft); color: var(--ues-primary-text); }
 .ues-kind-tag.is-component { background: var(--ues-surface-soft); color: var(--ues-muted); }
 .ues-picker-invalid > * { border-color: #b42318 !important; border-radius: 6px; box-shadow: 0 0 0 1px #b42318; }
+
+/* ---------- Справочник «Коэффициенты» ---------- */
+.ues-coef-wrap { overflow: auto; max-height: calc(100vh - 230px); border: 1px solid var(--ues-border); border-radius: 12px; background: var(--ues-surface); }
+.ues-coef-table { border-collapse: separate; border-spacing: 0; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ues-coef-table th { position: sticky; background: var(--ues-surface-soft); color: var(--ues-muted); font-weight: 650; padding: 0 6px; height: 30px; text-align: center; border-bottom: 1px solid var(--ues-border); border-right: 1px solid var(--ues-border); white-space: nowrap; }
+.ues-coef-table thead th { top: 0; z-index: 2; min-width: 58px; }
+.ues-coef-table tbody th { left: 0; z-index: 1; min-width: 64px; }
+.ues-coef-table thead th.ues-coef-corner { left: 0; z-index: 3; }
+.ues-coef-table th.is-hit { background: var(--ues-primary-soft); color: var(--ues-primary-text); }
+.ues-coef-table td { padding: 0; border-bottom: 1px solid var(--ues-border); border-right: 1px solid var(--ues-border); }
+.ues-coef-table td input { width: 58px; height: 28px; border: 0; background: transparent; text-align: right; padding: 0 6px; font: inherit; }
+.ues-coef-table td input:focus { outline: 2px solid var(--ues-primary-border); outline-offset: -2px; background: #fff; }
+.ues-coef-table td.is-hit { background: var(--ues-primary-soft); }
+.ues-coef-table td.is-edited { background: #fff6d6; }
+.ues-coef-table td.is-bad { background: #fde8e8; }
+.ues-coef-table td.is-bad input { color: var(--ues-danger); }

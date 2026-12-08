@@ -32,6 +32,7 @@ import AppNotificationsPage from "@/pages/app-notifications";
 import SectionPage from "@/pages/section";
 import DeletionsPage from "@/pages/settings/deletions";
 import WhatsappSettingsPage from "@/pages/settings/whatsapp";
+import CoefficientsPage from "@/pages/directories/coefficients";
 import {
   AllOperationsJournalPage,
   ExpenseJournalPage,
@@ -171,6 +172,9 @@ function Router() {
       </Route>
       <Route path="/lists">
         <ProtectedRoute component={DirectoriesOverviewPage} />
+      </Route>
+      <Route path="/lists/coefficients">
+        <ProtectedRoute component={CoefficientsPage} />
       </Route>
       <Route path="/lists/:entity">
         <ProtectedRoute component={DirectoryListPage} />

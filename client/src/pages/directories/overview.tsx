@@ -19,6 +19,14 @@ export default function DirectoriesOverviewPage() {
             <b aria-hidden="true">›</b>
           </Link>
         ))}
+        <Link href="/lists/coefficients" className="ues-directory-card" data-testid="directory-coefficients">
+          <i aria-hidden="true">КФ</i>
+          <span>
+            <strong>Коэффициенты</strong>
+            <small>Таблица коэффициентов по ширине и высоте для расчёта цены</small>
+          </span>
+          <b aria-hidden="true">›</b>
+        </Link>
       </div>
     </Layout>
   );

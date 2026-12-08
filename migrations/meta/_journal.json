@@ -92,6 +92,13 @@
       "when": 1796800000000,
       "tag": "0019_whatsapp",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796900000000,
+      "tag": "0020_coefficient_grids",
+      "breakpoints": true
     }
   ]
 }

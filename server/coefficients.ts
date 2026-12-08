@@ -15,12 +15,21 @@ interface CoefficientData {
   };
 }
 
-// Данные уже загружены при импорте
-const coefficientsData: CoefficientData =
-  coefficientsJsonData as CoefficientData;
+// Исходная таблица из кода — начальные данные и запасной вариант, пока не загружена таблица из базы.
+export const BUNDLED_COEFFICIENTS: CoefficientData = coefficientsJsonData as CoefficientData;
+
+// Действующая таблица. С базы её подставляет server/coefficient-grids.ts
+// (Справочники → Коэффициенты); до загрузки работает таблица из кода, поэтому расчёт не прерывается.
+let coefficientsData: CoefficientData = BUNDLED_COEFFICIENTS;
+
+export type { CoefficientData };
+
+export function setCoefficientData(data: CoefficientData) {
+  coefficientsData = data;
+}
 
 /**
- * Возвращает данные коэффициентов (уже загружены при старте)
+ * Возвращает действующую таблицу коэффициентов
  */
 function loadCoefficients(): CoefficientData {
   return coefficientsData;

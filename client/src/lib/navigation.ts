@@ -4,6 +4,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
   Home,
+  Grid3x3,
   MessageCircle,
   ShoppingCart,
   Warehouse,
@@ -197,6 +198,7 @@ export const NAV_SECTIONS: NavSection[] = [
           { title: "Системы", path: "/lists/systems", icon: Settings2, description: "Конструкции и состав" },
           { title: "Цвета", path: "/lists/colors", icon: Palette, description: "Цвета" },
           { title: "Множители", path: "/lists/multipliers", icon: Percent, description: "Множители цены" },
+          { title: "Коэффициенты", path: "/lists/coefficients", icon: Grid3x3, description: "Таблица коэффициентов по размерам" },
         ],
       },
       {

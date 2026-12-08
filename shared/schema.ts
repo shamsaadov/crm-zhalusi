@@ -1024,6 +1024,23 @@ export const whatsappMessages = pgTable("whatsapp_messages", {
 });
 export type WhatsappMessage = typeof whatsappMessages.$inferSelect;
 
+// Таблица коэффициентов (Справочники → Коэффициенты): сетка «высота × ширина» на систему и категорию ткани.
+// Версии по дате: действует последняя с valid_from ≤ сегодня. values[i][j] — высота heights[i], ширина widths[j] (м).
+export const coefficientGrids = pgTable("coefficient_grids", {
+  id: varchar("id")
+    .primaryKey()
+    .default(sql`gen_random_uuid()`),
+  systemKey: text("system_key").notNull(),
+  category: text("category").notNull(),
+  validFrom: date("valid_from").notNull(),
+  widths: jsonb("widths").$type<number[]>().notNull(),
+  heights: jsonb("heights").$type<number[]>().notNull(),
+  values: jsonb("values").$type<number[][]>().notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+export type CoefficientGrid = typeof coefficientGrids.$inferSelect;
+
 // Device tokens for mobile push notifications (APNs / FCM).
 // Tokens are unique device-app pairs and may rebind to a different dealer/user
 // across reinstalls — uniqueness is on (token, platform), with owner columns updated on upsert.
