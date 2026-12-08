@@ -32,6 +32,7 @@ import { createWarehouseRouter } from "./routes/warehouse";
 import { createOrdersRouter } from "./routes/orders";
 import { createFinancialReportsRouter } from "./routes/financial-reports";
 import { createDeletionsRouter } from "./routes/deletions";
+import { createWhatsappRouter } from "./routes/whatsapp";
 
 if (!process.env.SESSION_SECRET) {
   throw new Error("SESSION_SECRET environment variable is required");
@@ -1746,6 +1747,7 @@ ${dbContext}`,
                 dealerId: measurement.dealerId,
                 userId: req.userId!,
                 title: "Заказ принят",
+                event: "order_accepted",
                 message: `Ваш замер принят и создан заказ №${targetOrder.orderNumber}`,
                 entityType: "order",
                 entityId: targetOrder.id,
@@ -1982,6 +1984,7 @@ ${dbContext}`,
               dealerId: measurement.dealerId,
               userId: req.userId!,
               title: "Заказ принят",
+              event: "order_accepted",
               message: `Ваш замер принят и создан заказ №${orderNumber}`,
               entityType: "order",
               entityId: order.id,
@@ -2061,6 +2064,7 @@ ${dbContext}`,
               title,
               message,
               isBroadcast: true,
+              event: "message",
             });
           }
           res.json({
@@ -2079,6 +2083,7 @@ ${dbContext}`,
               title,
               message,
               isBroadcast: false,
+              event: "message",
             });
           }
           res.json({ success: true, count: ids.length });
@@ -2134,6 +2139,9 @@ ${dbContext}`,
 
   // Пометка на удаление и окончательное удаление (как в УЭС)
   app.use("/api", createDeletionsRouter(authMiddleware));
+
+  // Уведомления дилерам в WhatsApp через Wappi (как в УЭС)
+  app.use("/api", createWhatsappRouter(authMiddleware));
 
   // Periodic notification generation (every 30 minutes)
   setInterval(() => {

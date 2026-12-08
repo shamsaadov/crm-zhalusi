@@ -7,6 +7,7 @@ import { logAudit } from "../audit";
 import { calculateOrderPayments } from "../reports/financial";
 import { loadFinData } from "../reports/load";
 import { notify, notifyDealer } from "../notifications";
+import { statusEvent } from "../whatsapp";
 
 interface AuthRequest extends Request {
   userId?: string;
@@ -1488,6 +1489,7 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
         message: `Заказ №${order.orderNumber}: ${statusLabels[status] || status}`,
         entityType: "order",
         entityId: order.id,
+        event: statusEvent(status),
       });
     }
 

@@ -3,6 +3,7 @@ import { db } from "./db";
 import { notifications, orders, users, dealerNotifications, dealers } from "@shared/schema";
 import { eq, and, gte, sql } from "drizzle-orm";
 import { sendApns, setApnsDeadTokenCleanup } from "./apns";
+import { sendDealerWhatsapp, type WhatsappEvent } from "./whatsapp";
 
 // Wire the dead-token cleanup once at module load — when APNs reports a token
 // as BadDeviceToken/Unregistered, drop it from device_tokens so we don't keep
@@ -59,6 +60,8 @@ export async function notifyDealer(params: {
   entityType?: string;
   entityId?: string;
   isBroadcast?: boolean;
+  /** Событие для WhatsApp; без него сообщение в WhatsApp не уходит. */
+  event?: WhatsappEvent;
 }): Promise<void> {
   try {
     await storage.createDealerNotification({
@@ -83,6 +86,16 @@ export async function notifyDealer(params: {
   sendDealerPush(params).catch((err) => {
     console.error("Dealer push error:", err);
   });
+
+  if (params.event) {
+    sendDealerWhatsapp({
+      userId: params.userId,
+      dealerId: params.dealerId,
+      event: params.event,
+      title: params.title,
+      message: params.message,
+    }).catch((err) => console.error("Dealer WhatsApp error:", err));
+  }
 }
 
 async function sendDealerPush(params: {
@@ -274,6 +287,7 @@ export async function generatePeriodicNotifications(): Promise<void> {
                     dealerId: dealer.id,
                     userId: dealer.userId,
                     title: "Просроченный платёж",
+                    event: "payment",
                     message: `Платёж №${payment.paymentNumber} по заказу №${order?.orderNumber || "?"} (${parseFloat(payment.amount).toLocaleString("ru-RU")} ₽) просрочен — срок был ${payment.dueDate}`,
                     entityType: "installment",
                     entityId: plan.id,
@@ -290,6 +304,7 @@ export async function generatePeriodicNotifications(): Promise<void> {
                     dealerId: dealer.id,
                     userId: dealer.userId,
                     title: "Предстоящий платёж",
+                    event: "payment",
                     message: `Платёж №${payment.paymentNumber} по заказу №${order?.orderNumber || "?"} (${parseFloat(payment.amount).toLocaleString("ru-RU")} ₽) — ${dayWord}`,
                     entityType: "installment",
                     entityId: plan.id,

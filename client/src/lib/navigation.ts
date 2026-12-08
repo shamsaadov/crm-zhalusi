@@ -4,6 +4,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
   Home,
+  MessageCircle,
   ShoppingCart,
   Warehouse,
   Wallet,
@@ -232,6 +233,7 @@ export const NAV_SECTIONS: NavSection[] = [
         title: "Администрирование",
         items: [
           { title: "Помеченные на удаление", path: "/settings/deletions", icon: Trash2, description: "Восстановление и окончательное удаление" },
+          { title: "WhatsApp", path: "/settings/whatsapp", icon: MessageCircle, description: "Уведомления дилерам через Wappi" },
         ],
       },
       {

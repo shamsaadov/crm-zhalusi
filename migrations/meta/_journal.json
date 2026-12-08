@@ -85,6 +85,13 @@
       "when": 1796200000000,
       "tag": "0018_finance_created_at",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796800000000,
+      "tag": "0019_whatsapp",
+      "breakpoints": true
     }
   ]
 }

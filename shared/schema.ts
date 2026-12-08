@@ -8,6 +8,7 @@ import {
   date,
   timestamp,
   boolean,
+  jsonb,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -987,6 +988,41 @@ export const dealerNotificationsRelations = relations(dealerNotifications, ({ on
 export const insertDealerNotificationSchema = createInsertSchema(dealerNotifications).omit({ id: true });
 export type InsertDealerNotification = z.infer<typeof insertDealerNotificationSchema>;
 export type DealerNotification = typeof dealerNotifications.$inferSelect;
+
+// WhatsApp через Wappi (как в УЭС): настройки подключения и журнал отправленных сообщений.
+export const whatsappSettings = pgTable("whatsapp_settings", {
+  userId: varchar("user_id")
+    .primaryKey()
+    .references(() => users.id),
+  profileId: text("profile_id"),
+  token: text("token"),
+  enabled: boolean("enabled").notNull().default(false),
+  events: jsonb("events").$type<Record<string, boolean>>().notNull().default({}),
+  signature: text("signature"),
+  status: text("status"),
+  phone: text("phone"),
+  lastError: text("last_error"),
+  checkedAt: timestamp("checked_at"),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+export type WhatsappSettings = typeof whatsappSettings.$inferSelect;
+
+export const whatsappMessages = pgTable("whatsapp_messages", {
+  id: varchar("id")
+    .primaryKey()
+    .default(sql`gen_random_uuid()`),
+  userId: varchar("user_id")
+    .notNull()
+    .references(() => users.id),
+  dealerId: varchar("dealer_id").references(() => dealers.id),
+  phone: text("phone").notNull(),
+  event: text("event").notNull(),
+  text: text("text").notNull(),
+  status: text("status").notNull(),
+  error: text("error"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+export type WhatsappMessage = typeof whatsappMessages.$inferSelect;
 
 // Device tokens for mobile push notifications (APNs / FCM).
 // Tokens are unique device-app pairs and may rebind to a different dealer/user
