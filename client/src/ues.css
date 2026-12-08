@@ -762,3 +762,11 @@ body {
 .ues-coef-table td.is-edited { background: #fff6d6; }
 .ues-coef-table td.is-bad { background: #fde8e8; }
 .ues-coef-table td.is-bad input { color: var(--ues-danger); }
+
+/* Документ на всю высоту окна, как в УЭС (.ues-document-with-lines): таблица строк забирает
+   свободное место, «Комментарий / Автор» всегда внизу. Длинный документ просто прокручивается. */
+@media (min-width: 901px) {
+  .ues-page:has(> .ues-doc-page) { display: flex; flex-direction: column; min-height: 100%; }
+  .ues-doc-page { flex: 1 0 auto; display: flex; flex-direction: column; }
+  .ues-doc-page > .ues-erp-lines { flex: 1 0 auto; }
+}

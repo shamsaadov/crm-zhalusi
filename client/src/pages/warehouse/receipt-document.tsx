@@ -360,7 +360,7 @@ ${printWithPrices ? `<div class="tot">Итого: ${escapeHtml(fmtMoney(docTotal
           <Loader2 className="h-6 w-6 animate-spin text-[var(--ues-muted)]" />
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="ues-doc-page space-y-3">
           {/* Панель действий (ErpDocumentCard в УЭС) */}
           <div className="ues-toolbar ues-doc-actions">
             <button type="button" className="ues-btn success" onClick={() => submit(true)} disabled={busy || marked} data-testid="button-post-close">

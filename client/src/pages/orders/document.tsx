@@ -369,7 +369,7 @@ export default function OrderDocumentPage() {
           <Loader2 className="h-6 w-6 animate-spin text-[var(--ues-muted)]" />
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="ues-doc-page space-y-3">
           {/* Панель действий */}
           <div className="ues-toolbar ues-doc-actions">
             <button type="button" className="ues-btn success" disabled={busy || locked} onClick={() => submit(true)} data-testid="button-post-close">
