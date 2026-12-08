@@ -1,4 +1,5 @@
 import type { Express, Request, Response, NextFunction } from "express";
+import { mcpHandler } from "./mcp";
 import { createServer, type Server } from "http";
 import https from "https";
 import { execSync } from "child_process";
@@ -2118,6 +2119,9 @@ ${dbContext}`,
   );
 
   // ===== MOBILE API (dealer sub-router) =====
+  // Коннектор Claude (только чтение), вход — по секретной ссылке, без сессии.
+  app.all("/api/mcp/:token", mcpHandler);
+
   app.use("/api/mobile/dealer", createDealerMobileRouter());
 
   // ===== MOBILE APP UPDATES (public, no auth) =====

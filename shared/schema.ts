@@ -1068,6 +1068,22 @@ export const positions = pgTable("positions", {
 export type Position = typeof positions.$inferSelect;
 
 // Табло цеха: планшет подключается кодом (в базе только хеш), код можно отозвать.
+/** Ссылка для подключения Claude к данным (только чтение). Хранится хэш. */
+export const mcpTokens = pgTable("mcp_tokens", {
+  id: varchar("id")
+    .primaryKey()
+    .default(sql`gen_random_uuid()`),
+  ownerUserId: varchar("owner_user_id")
+    .notNull()
+    .references(() => users.id),
+  name: text("name").notNull(),
+  tokenHash: text("token_hash").notNull(),
+  tokenHint: text("token_hint"),
+  createdAt: timestamp("created_at").defaultNow(),
+  lastUsedAt: timestamp("last_used_at"),
+  revokedAt: timestamp("revoked_at"),
+});
+
 export const shopDevices = pgTable("shop_devices", {
   id: varchar("id")
     .primaryKey()

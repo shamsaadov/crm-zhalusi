@@ -53,8 +53,10 @@ app.use((req, res, next) => {
   res.on("finish", () => {
     const duration = Date.now() - start;
     if (path.startsWith("/api")) {
-      let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
-      if (capturedJsonResponse) {
+      // Секретную ссылку коннектора и выгрузки для Claude в журнал не пишем.
+      const isMcp = path.startsWith("/api/mcp/");
+      let logLine = `${req.method} ${isMcp ? "/api/mcp/***" : path} ${res.statusCode} in ${duration}ms`;
+      if (capturedJsonResponse && !isMcp) {
         logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
       }
 

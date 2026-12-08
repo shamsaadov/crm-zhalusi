@@ -19,6 +19,7 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
   staff: "Сотрудник",
   position: "Должность",
   shop_device: "Табло цеха",
+  mcp_token: "Подключение Claude",
   coefficient_grid: "Коэффициенты",
 };
 

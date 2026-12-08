@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Copy, KeyRound, Loader2, MonitorSmartphone, Plus, ShieldCheck, UserPlus } from "lucide-react";
+import { Bot, Copy, KeyRound, Loader2, MonitorSmartphone, Plus, ShieldCheck, UserPlus } from "lucide-react";
 import { Layout } from "@/components/layout";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
@@ -62,7 +62,7 @@ function useErrorToast() {
   return (e: unknown) => toast({ title: "Не получилось", description: (e as Error).message, variant: "destructive" });
 }
 
-type Tab = "staff" | "positions" | "shop";
+type Tab = "staff" | "positions" | "shop" | "claude";
 
 export default function StaffSettingsPage() {
   const [tab, setTab] = useState<Tab>("staff");
@@ -79,10 +79,14 @@ export default function StaffSettingsPage() {
           <button type="button" role="tab" className={cn(tab === "shop" && "is-active")} onClick={() => setTab("shop")}>
             Табло цеха
           </button>
+          <button type="button" role="tab" className={cn(tab === "claude" && "is-active")} onClick={() => setTab("claude")}>
+            Подключение Claude
+          </button>
         </div>
         {tab === "staff" && <StaffTab />}
         {tab === "positions" && <PositionsTab />}
         {tab === "shop" && <ShopTab />}
+        {tab === "claude" && <ClaudeTab />}
       </div>
     </Layout>
   );
@@ -544,6 +548,126 @@ function CodeDialog({ name, code, url, onClose }: { name: string; code: string; 
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+// ---------- Подключение Claude ----------
+
+interface McpToken {
+  id: string;
+  name: string;
+  tokenHint: string | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+const MCP_KEY = "/api/mcp-tokens";
+
+function ClaudeTab() {
+  const { data, isLoading } = useQuery<McpToken[]>({ queryKey: [MCP_KEY] });
+  const onError = useErrorToast();
+  const { toast } = useToast();
+  const [shownUrl, setShownUrl] = useState<string | null>(null);
+
+  const create = useMutation({
+    mutationFn: async () => (await apiRequest("POST", MCP_KEY, { name: "Claude" })).json(),
+    onSuccess: (d: { token: string }) => {
+      queryClient.invalidateQueries({ queryKey: [MCP_KEY] });
+      setShownUrl(`${window.location.origin}/api/mcp/${d.token}`);
+    },
+    onError,
+  });
+  const revoke = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `${MCP_KEY}/${id}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [MCP_KEY] }),
+    onError,
+  });
+
+  if (isLoading || !data) return <Loading />;
+
+  return (
+    <>
+      <div className="rounded-[11px] border border-[var(--ues-border)] bg-[var(--ues-surface-soft)] px-4 py-3 text-[13px]">
+        <div className="mb-1 font-semibold">Claude видит данные CRM — только чтение, как коннектор УЭС</div>
+        <ol className="list-decimal space-y-0.5 pl-5 text-[var(--ues-muted)]">
+          <li>Нажмите «Создать ссылку» и скопируйте её.</li>
+          <li>В Claude: Настройки → Коннекторы → Добавить свой коннектор, вставьте ссылку.</li>
+          <li>Claude сможет смотреть заказы, склад, себестоимость и ОПиУ. Изменить он ничего не может.</li>
+        </ol>
+        <div className="mt-1 text-[var(--ues-muted)]">Ссылка — как ключ: не пересылайте её. Если она попала не туда — нажмите «Отключить».</div>
+      </div>
+      <div>
+        <button type="button" className="ues-btn primary" disabled={create.isPending} onClick={() => create.mutate()}>
+          <Bot className="h-4 w-4" /> Создать ссылку
+        </button>
+      </div>
+      <div className="ues-table-wrap">
+        <table className="ues-table">
+          <thead>
+            <tr>
+              <th>Подключение</th>
+              <th className="w-[140px]">Ссылка</th>
+              <th className="w-[150px]">Создано</th>
+              <th className="w-[170px]">Последнее обращение</th>
+              <th className="w-[130px]" />
+            </tr>
+          </thead>
+          <tbody>
+            {data.map((t) => (
+              <tr key={t.id}>
+                <td className="font-semibold">{t.name}</td>
+                <td className="tabular-nums">…{t.tokenHint}</td>
+                <td>{fmtDateTime(t.createdAt)}</td>
+                <td>{fmtDateTime(t.lastUsedAt)}</td>
+                <td className="text-right">
+                  <button
+                    type="button"
+                    className="ues-btn"
+                    disabled={revoke.isPending}
+                    onClick={() => window.confirm("Отключить ссылку? Claude сразу потеряет доступ.") && revoke.mutate(t.id)}
+                  >
+                    Отключить
+                  </button>
+                </td>
+              </tr>
+            ))}
+            {data.length === 0 && (
+              <tr>
+                <td colSpan={5} className="py-6 text-center text-[var(--ues-muted)]">
+                  Подключений нет
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {shownUrl && (
+        <Dialog open onOpenChange={(o) => !o && setShownUrl(null)}>
+          <DialogContent className="max-w-lg">
+            <DialogHeader>
+              <DialogTitle>Ссылка для Claude</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-3 text-[13px]">
+              <div className="break-all rounded-[11px] border border-[var(--ues-border)] bg-[var(--ues-surface-soft)] p-3 font-mono text-[12.5px]">
+                {shownUrl}
+              </div>
+              <p className="text-[var(--ues-muted)]">Ссылка показывается один раз. Потеряете — создайте новую, а старую отключите.</p>
+            </div>
+            <DialogFooter>
+              <button
+                type="button"
+                className="ues-btn"
+                onClick={() => navigator.clipboard?.writeText(shownUrl).then(() => toast({ title: "Ссылка скопирована" }))}
+              >
+                <Copy className="h-4 w-4" /> Скопировать
+              </button>
+              <button type="button" className="ues-btn primary" onClick={() => setShownUrl(null)}>
+                Готово
+              </button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
   );
 }
 

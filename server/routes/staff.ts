@@ -8,7 +8,8 @@ import { Router, Request, Response, NextFunction } from "express";
 import bcrypt from "bcrypt";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { db } from "../db";
-import { positions, shopDevices, users } from "@shared/schema";
+import { mcpTokens, positions, shopDevices, users } from "@shared/schema";
+import { forgetMcpTokenCache, generateMcpToken, hashMcpToken } from "../mcp";
 import {
   MANAGER_RIGHTS,
   SECTIONS,
@@ -328,6 +329,58 @@ export function createStaffRouter(authMiddleware: AuthMiddleware): Router {
       res.json({ ok: true });
     } catch (error) {
       fail(res, error, "Не удалось отключить табло");
+    }
+  });
+
+  // ---------- подключение Claude (только чтение) ----------
+
+  router.get("/mcp-tokens", authMiddleware, async (req: AuthRequest, res: Response) => {
+    try {
+      const list = await db
+        .select({
+          id: mcpTokens.id,
+          name: mcpTokens.name,
+          tokenHint: mcpTokens.tokenHint,
+          createdAt: mcpTokens.createdAt,
+          lastUsedAt: mcpTokens.lastUsedAt,
+        })
+        .from(mcpTokens)
+        .where(and(eq(mcpTokens.ownerUserId, req.userId!), isNull(mcpTokens.revokedAt)))
+        .orderBy(asc(mcpTokens.createdAt));
+      res.json(list);
+    } catch (error) {
+      fail(res, error, "Не удалось загрузить подключения");
+    }
+  });
+
+  router.post("/mcp-tokens", authMiddleware, async (req: AuthRequest, res: Response) => {
+    try {
+      const name = cleanName(req.body?.name || "Claude", "название подключения");
+      const token = generateMcpToken();
+      const [t] = await db
+        .insert(mcpTokens)
+        .values({ ownerUserId: req.userId!, name, tokenHash: hashMcpToken(token), tokenHint: token.slice(-4) })
+        .returning({ id: mcpTokens.id });
+      logAudit({ userId: req.userId!, action: "create", entityType: "mcp_token", entityId: t.id, after: { name } });
+      res.status(201).json({ id: t.id, name, token });
+    } catch (error) {
+      fail(res, error, "Не удалось создать подключение");
+    }
+  });
+
+  router.delete("/mcp-tokens/:id", authMiddleware, async (req: AuthRequest, res: Response) => {
+    try {
+      const result = await db
+        .update(mcpTokens)
+        .set({ revokedAt: new Date() })
+        .where(and(eq(mcpTokens.id, req.params.id), eq(mcpTokens.ownerUserId, req.userId!), isNull(mcpTokens.revokedAt)))
+        .returning({ id: mcpTokens.id, name: mcpTokens.name });
+      if (!result.length) return res.status(404).json({ message: "Подключение не найдено" });
+      forgetMcpTokenCache();
+      logAudit({ userId: req.userId!, action: "delete", entityType: "mcp_token", entityId: result[0].id, before: { name: result[0].name } });
+      res.json({ ok: true });
+    } catch (error) {
+      fail(res, error, "Не удалось отключить");
     }
   });
 

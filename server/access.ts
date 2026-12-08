@@ -178,7 +178,7 @@ const OPERATIONAL: SectionKey[] = ["sales", "production", "warehouse", "finance"
  */
 const RULES: [RegExp, Rule][] = [
   [/^\/(auth\/me|profile|notifications)(\/|$)/, { section: "any" }],
-  [/^\/(staff|positions|shop-devices)(\/|$)/, { section: "owner" }],
+  [/^\/(staff|positions|shop-devices|mcp-tokens)(\/|$)/, { section: "owner" }],
   // Производство: передача, срочность, готовность.
   [/^\/orders\/[^/]+\/production\//, { section: "production" }],
   [/^\/production(\/|$)/, { section: "production" }],
