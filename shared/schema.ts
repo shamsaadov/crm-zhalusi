@@ -168,6 +168,10 @@ export const systems = pgTable("systems", {
   multiplierId: varchar("multiplier_id").references(() => multipliers.id, {
     onDelete: "set null",
   }),
+  // Правила расхода (shared/materials.ts). Пусто — значения по умолчанию.
+  fabricWidthAllowanceCm: decimal("fabric_width_allowance_cm", { precision: 10, scale: 2 }),
+  fabricHeightAllowanceCm: decimal("fabric_height_allowance_cm", { precision: 10, scale: 2 }),
+  workshopCost: decimal("workshop_cost", { precision: 12, scale: 2 }),
   // Пометка на удаление (как в УЭС): скрыто из рабочих списков и расчётов,
   // окончательно удаляется в «Настройки → Помеченные на удаление».
   deletedAt: timestamp("deleted_at"),

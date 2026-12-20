@@ -56,6 +56,8 @@ export function CostCalculationDialog({
   // Расчёт общей статистики
   const totalSashes =
     details?.sashDetails.reduce((sum, s) => sum + s.quantity, 0) || 0;
+  const totalWorkshop =
+    details?.sashDetails.reduce((sum, s) => sum + s.sashFixedCost * s.quantity, 0) || 0;
   const totalArea =
     details?.sashDetails.reduce((sum, s) => {
       const area = (s.width / 100) * (s.height / 100) * s.quantity;
@@ -78,6 +80,7 @@ export function CostCalculationDialog({
         name: string;
         type: string;
         totalArea: number;
+        netArea: number;
         avgPrice: number;
         totalCost: number;
       }
@@ -87,10 +90,13 @@ export function CostCalculationDialog({
         const key = sash.fabricId ?? `${sash.fabricName}-${sash.fabricType}`;
         const baseArea =
           (sash.width / 100) * (sash.height / 100) * sash.quantity;
-        const area = baseArea * (sash.fabricMultiplier || 1);
+        const net = baseArea * (sash.fabricMultiplier || 1);
+        // Расход с припусками на раскрой (старые расчёты без него — по площади).
+        const area = sash.fabricQty !== undefined ? sash.fabricQty * sash.quantity : net;
         const existing = map.get(key);
         if (existing) {
           existing.totalArea += area;
+          existing.netArea += net;
           existing.totalCost += sash.fabricCost * sash.quantity;
         } else {
           map.set(key, {
@@ -98,6 +104,7 @@ export function CostCalculationDialog({
             name: sash.fabricName,
             type: sash.fabricType,
             totalArea: area,
+            netArea: net,
             avgPrice: sash.fabricAvgPrice,
             totalCost: sash.fabricCost * sash.quantity,
           });
@@ -155,8 +162,8 @@ export function CostCalculationDialog({
         const fabricKey = sash.fabricId ?? `${sash.fabricName}-${sash.fabricType}`;
         const overridePrice = fabricPriceOverrides.get(fabricKey);
         const price = overridePrice !== undefined ? overridePrice : sash.fabricAvgPrice;
-        const areaM2 = (sash.width / 100) * (sash.height / 100);
-        sashCost += areaM2 * price * (sash.fabricMultiplier || 1);
+        const qty = sash.fabricQty ?? (sash.width / 100) * (sash.height / 100) * (sash.fabricMultiplier || 1);
+        sashCost += qty * price;
       }
 
       // Комплектующие
@@ -266,6 +273,9 @@ export function CostCalculationDialog({
                           </div>
                           <span className="text-muted-foreground">
                             {fabric.totalArea.toFixed(2)} м²
+                            {fabric.totalArea - fabric.netArea > 0.005 && (
+                              <span className="text-xs"> (отход {(fabric.totalArea - fabric.netArea).toFixed(2)})</span>
+                            )}
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
@@ -430,9 +440,9 @@ export function CostCalculationDialog({
                     </div>
                   </div>
                   <div className="flex items-center justify-between py-0.5">
-                    <span className="text-sm text-muted-foreground">Без ЗП (−150 × {totalSashes}):</span>
+                    <span className="text-sm text-muted-foreground">Без работы цеха (−{formatCurrency(totalWorkshop)}):</span>
                     <span className="text-sm font-medium">
-                      {formatCurrency(recalculatedCost - 150 * totalSashes)}
+                      {formatCurrency(recalculatedCost - totalWorkshop)}
                     </span>
                   </div>
                 </div>

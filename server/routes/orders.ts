@@ -9,6 +9,7 @@ import { loadFinData } from "../reports/load";
 import { notify, notifyDealer } from "../notifications";
 import { statusEvent } from "../whatsapp";
 import { can, currentActor, type Actor } from "../access";
+import { componentQty, fabricQtyM2 } from "@shared/materials";
 
 interface AuthRequest extends Request {
   userId?: string;
@@ -192,91 +193,44 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
     const requiredComponents: Record<string, { qty: number; name: string }> =
       {};
 
+    const allComponents = await storage.getComponents(userId);
+    const systemComps: Record<string, Awaited<ReturnType<typeof storage.getSystemComponents>>> = {};
+    const addNeed = (
+      bucket: Record<string, { qty: number; name: string }>,
+      id: string,
+      name: string,
+      qty: number
+    ) => {
+      (bucket[id] ||= { qty: 0, name }).qty += qty;
+    };
+
     for (const sash of sashes) {
       const width = parseFloat(sash.width || "0");
       const height = parseFloat(sash.height || "0");
-      const widthM = width / 100;
-      const heightM = height / 100;
-      const areaM2 = widthM * heightM;
       const quantity = parseInt(sash.quantity || "1");
+      const system = sash.systemId ? allSystems.find((s) => s.id === sash.systemId) : undefined;
 
-      // Check fabric
       if (sash.fabricId) {
         const fabric = allFabrics.find((f) => f.id === sash.fabricId);
         if (fabric) {
-          const fabricMultiplier = fabric.fabricType === "zebra" ? 2 : 1;
-          const fabricQty = areaM2 * fabricMultiplier * quantity;
-
-          if (!requiredFabrics[sash.fabricId]) {
-            requiredFabrics[sash.fabricId] = { qty: 0, name: fabric.name };
-          }
-          requiredFabrics[sash.fabricId].qty += fabricQty;
+          addNeed(requiredFabrics, fabric.id, fabric.name, fabricQtyM2(width, height, fabric.fabricType, system) * quantity);
         }
       }
 
-      // Check system components
-      if (sash.systemId) {
-        const system = allSystems.find((s) => s.id === sash.systemId);
-        if (system) {
-          const systemComps = await storage.getSystemComponents(system.id);
-          const allComponents = await storage.getComponents(userId);
-
-          for (const sc of systemComps) {
-            const component = allComponents.find(
-              (c) => c.id === sc.componentId
-            );
-            if (component) {
-              const compQuantity = parseFloat(sc.quantity?.toString() || "1");
-              const sizeSource = sc.sizeSource || null;
-              const sizeMultiplier = parseFloat(
-                sc.sizeMultiplier?.toString() || "1"
-              );
-              const unit = component.unit || "шт";
-
-              let componentQty = compQuantity;
-              const isMetric = ["м", "пм", "п.м.", "м.п."].includes(
-                unit.toLowerCase()
-              );
-
-              if (isMetric) {
-                if (sizeSource === "width") {
-                  componentQty = widthM * sizeMultiplier * compQuantity;
-                } else if (sizeSource === "height") {
-                  componentQty = heightM * sizeMultiplier * compQuantity;
-                } else {
-                  componentQty = widthM * sizeMultiplier * compQuantity;
-                }
-              }
-
-              componentQty *= quantity;
-
-              if (!requiredComponents[sc.componentId]) {
-                requiredComponents[sc.componentId] = {
-                  qty: 0,
-                  name: component.name,
-                };
-              }
-              requiredComponents[sc.componentId].qty += componentQty;
-            }
+      if (system) {
+        systemComps[system.id] ||= await storage.getSystemComponents(system.id);
+        for (const sc of systemComps[system.id]) {
+          const component = allComponents.find((c) => c.id === sc.componentId);
+          if (component) {
+            addNeed(requiredComponents, sc.componentId, component.name, componentQty(width, height, component.unit, sc) * quantity);
           }
         }
       }
 
-      // Check direct component (для заказов товара)
+      // Заказ товара: строка — сама комплектующая
       if (sash.componentId && !sash.systemId) {
-        const allComponents = await storage.getComponents(userId);
         const component = allComponents.find((c) => c.id === sash.componentId);
-        if (component) {
-          const componentQty = quantity;
-
-          if (!requiredComponents[sash.componentId]) {
-            requiredComponents[sash.componentId] = {
-              qty: 0,
-              name: component.name,
-            };
-          }
-          requiredComponents[sash.componentId].qty += componentQty;
-        }
+        if (component) addNeed(requiredComponents, component.id, component.name, quantity);
       }
     }
 
@@ -898,16 +852,137 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
   );
 
   type StatusReply = { code: number; body: any };
+  type StatusOptions = { allowShortage?: boolean };
   const reply = (code: number, body: any): StatusReply => ({ code, body });
 
   /**
    * Смена статуса заказа со всеми последствиями (долг дилера, списание материалов
    * при «Готов», проверка цен при «Отгружен»). Используется журналом и производством.
    */
+  /**
+   * Можно ли провести заказ, когда материалов на складе не хватает (склад уходит
+   * в минус, потом выравнивается инвентаризацией). Собственнику и тем, кто меняет
+   * склад; табло цеха — нет.
+   */
+  function mayGoNegative(): boolean {
+    const actor = currentActor();
+    return !actor || actor.isOwner || can(actor.rights, "warehouse", "edit");
+  }
+
+  /**
+   * Списать материалы заказа один раз (при «Готов» или при отгрузке, если «Готов»
+   * пропустили). Возвращает ответ-ошибку, если материалов не хватает и уход
+   * в минус не разрешён.
+   */
+  async function writeOffOnce(
+    userId: string,
+    orderId: string,
+    target: string,
+    opts: StatusOptions
+  ): Promise<StatusReply | null> {
+    const existing = await storage.getWarehouseWriteoffsByOrderId(orderId);
+    if (existing.length > 0) return null;
+
+    const sashes = await storage.getOrderSashes(orderId);
+    const validation = await validateSashOrderStock(userId, sashes);
+    if (!validation.valid) {
+      const canOverride = mayGoNegative();
+      if (!(opts.allowShortage && canOverride)) {
+        return reply(400, {
+          message: `Невозможно изменить статус на '${target}'. Недостаточно материалов на складе`,
+          errors: validation.errors,
+          stockError: true,
+          canOverride,
+        });
+      }
+    }
+    await writeOffOrderMaterials(userId, orderId, sashes, !validation.valid);
+    return null;
+  }
+
+  /** Списание материалов заказа по правилам shared/materials.ts. */
+  async function writeOffOrderMaterials(
+    userId: string,
+    orderId: string,
+    sashes: Awaited<ReturnType<typeof storage.getOrderSashes>>,
+    shortage: boolean
+  ) {
+    const [allFabrics, allSystems, allComponents, receipts] = await Promise.all([
+      storage.getFabrics(userId),
+      storage.getSystems(userId),
+      storage.getComponents(userId),
+      storage.getWarehouseReceipts(userId),
+    ]);
+
+    // Цена списания: последняя цена закупки, иначе средняя, иначе ручная цена ткани.
+    const prices: Record<string, { last: number; value: number; qty: number }> = {};
+    for (const receipt of receipts) {
+      const items = await storage.getWarehouseReceiptItems(receipt.id);
+      for (const item of items) {
+        const id = item.fabricId || item.componentId;
+        if (!id) continue;
+        const qty = parseFloat(item.quantity?.toString() || "0");
+        const price = parseFloat(item.price?.toString() || "0");
+        const p = (prices[id] ||= { last: 0, value: 0, qty: 0 });
+        p.last = price;
+        p.value += qty * price;
+        p.qty += qty;
+      }
+    }
+    const priceOf = (id: string, manual = 0) => {
+      const p = prices[id];
+      return p?.last || (p && p.qty > 0 ? p.value / p.qty : 0) || manual || 0;
+    };
+
+    const today = new Date().toISOString().split("T")[0];
+    const comment = shortage ? "Проведено при нехватке на складе (уход в минус)" : null;
+    const write = (itemType: "fabric" | "component", id: string, qty: number, price: number) =>
+      storage.createWarehouseWriteoff({
+        orderId,
+        itemType,
+        ...(itemType === "fabric" ? { fabricId: id } : { componentId: id }),
+        quantity: qty.toFixed(4),
+        price: price.toFixed(2),
+        total: (qty * price).toFixed(2),
+        date: today,
+        comment,
+        userId,
+      });
+
+    for (const sash of sashes) {
+      const width = parseFloat(sash.width?.toString() || "0");
+      const height = parseFloat(sash.height?.toString() || "0");
+      const system = sash.systemId ? allSystems.find((s) => s.id === sash.systemId) : undefined;
+
+      if (sash.fabricId) {
+        const fabric = allFabrics.find((f) => f.id === sash.fabricId);
+        if (fabric) {
+          const manual = parseFloat(fabric.price?.toString() || "0") || 0;
+          await write("fabric", fabric.id, fabricQtyM2(width, height, fabric.fabricType, system), priceOf(fabric.id, manual));
+        }
+      }
+
+      if (system) {
+        for (const sc of await storage.getSystemComponents(system.id)) {
+          const component = allComponents.find((c) => c.id === sc.componentId);
+          if (!component) continue;
+          await write("component", sc.componentId, componentQty(width, height, component.unit, sc), priceOf(sc.componentId));
+        }
+      }
+
+      // Заказ товара: строка — сама комплектующая, 1 шт.
+      if (sash.componentId && !sash.systemId) {
+        const component = allComponents.find((c) => c.id === sash.componentId);
+        if (component) await write("component", component.id, 1, priceOf(component.id));
+      }
+    }
+  }
+
   async function applyOrderStatus(
     userId: string,
     orderId: string,
-    status: string
+    status: string,
+    opts: StatusOptions = {}
   ): Promise<StatusReply> {
     const order = await storage.getOrder(orderId);
     if (!order || order.userId !== userId) {
@@ -937,261 +1012,10 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
       dealerDebt = parseFloat(order.salePrice?.toString() || "0");
     }
 
-    // 3. Готов → списываем материалы со склада
+    // 3. Готов → списываем материалы со склада (один раз на заказ)
     if (status === "Готов" && oldStatus !== "Готов") {
-      // Проверяем, не было ли уже списания для этого заказа
-      const existingWriteoffs =
-        await storage.getWarehouseWriteoffsByOrderId(orderId);
-
-      if (existingWriteoffs.length === 0) {
-        // Получаем створки заказа
-        const sashes = await storage.getOrderSashes(orderId);
-
-        // ПРОВЕРКА ОСТАТКОВ перед изменением статуса на "Готов"
-        const validation = await validateSashOrderStock(
-          userId,
-          sashes
-        );
-        if (!validation.valid) {
-          return reply(400, {
-            message:
-              "Невозможно изменить статус на 'Готов'. Недостаточно материалов на складе",
-            errors: validation.errors,
-            stockError: true,
-          });
-        }
-
-        const allFabrics = await storage.getFabrics(userId);
-        const allSystems = await storage.getSystems(userId);
-        const allComponents = await storage.getComponents(userId);
-
-        // Получаем текущие остатки и средние цены
-        const receipts = await storage.getWarehouseReceipts(userId);
-        const writeoffs = await storage.getWarehouseWriteoffs(userId);
-
-        // Рассчитываем текущие остатки тканей
-        const fabricStock: Record<
-          string,
-          {
-            quantity: number;
-            totalReceived: number;
-            avgPrice: number;
-            totalValue: number;
-            lastPrice: number;
-          }
-        > = {};
-        for (const receipt of receipts) {
-          const items = await storage.getWarehouseReceiptItems(receipt.id);
-          for (const item of items.filter((i) => i.fabricId)) {
-            if (!fabricStock[item.fabricId!]) {
-              fabricStock[item.fabricId!] = {
-                quantity: 0,
-                totalReceived: 0,
-                avgPrice: 0,
-                totalValue: 0,
-                lastPrice: 0,
-              };
-            }
-            const qty = parseFloat(item.quantity?.toString() || "0");
-            const price = parseFloat(item.price?.toString() || "0");
-            fabricStock[item.fabricId!].quantity += qty;
-            fabricStock[item.fabricId!].totalReceived += qty;
-            fabricStock[item.fabricId!].totalValue += qty * price;
-            fabricStock[item.fabricId!].lastPrice = price; // Последняя цена закупки
-          }
-        }
-        // Вычитаем предыдущие списания
-        for (const wo of writeoffs) {
-          if (wo.fabricId && fabricStock[wo.fabricId]) {
-            fabricStock[wo.fabricId].quantity -= parseFloat(
-              wo.quantity?.toString() || "0"
-            );
-          }
-        }
-        // Считаем средние цены (от общего количества поступлений, а не от остатка)
-        for (const id of Object.keys(fabricStock)) {
-          if (fabricStock[id].totalReceived > 0) {
-            fabricStock[id].avgPrice =
-              fabricStock[id].totalValue / fabricStock[id].totalReceived;
-          }
-        }
-
-        // Рассчитываем текущие остатки комплектующих
-        const componentStock: Record<
-          string,
-          {
-            quantity: number;
-            totalReceived: number;
-            avgPrice: number;
-            totalValue: number;
-            lastPrice: number;
-          }
-        > = {};
-        for (const receipt of receipts) {
-          const items = await storage.getWarehouseReceiptItems(receipt.id);
-          for (const item of items.filter((i) => i.componentId)) {
-            if (!componentStock[item.componentId!]) {
-              componentStock[item.componentId!] = {
-                quantity: 0,
-                totalReceived: 0,
-                avgPrice: 0,
-                totalValue: 0,
-                lastPrice: 0,
-              };
-            }
-            const qty = parseFloat(item.quantity?.toString() || "0");
-            const price = parseFloat(item.price?.toString() || "0");
-            componentStock[item.componentId!].quantity += qty;
-            componentStock[item.componentId!].totalReceived += qty;
-            componentStock[item.componentId!].totalValue += qty * price;
-            componentStock[item.componentId!].lastPrice = price;
-          }
-        }
-        // Вычитаем предыдущие списания
-        for (const wo of writeoffs) {
-          if (wo.componentId && componentStock[wo.componentId]) {
-            componentStock[wo.componentId].quantity -= parseFloat(
-              wo.quantity?.toString() || "0"
-            );
-          }
-        }
-        // Считаем средние цены (от общего количества поступлений, а не от остатка)
-        for (const id of Object.keys(componentStock)) {
-          if (componentStock[id].totalReceived > 0) {
-            componentStock[id].avgPrice =
-              componentStock[id].totalValue /
-              componentStock[id].totalReceived;
-          }
-        }
-
-        const today = new Date().toISOString().split("T")[0];
-        let writeoffsCreated = 0;
-
-        // Обрабатываем каждую створку
-        for (const sash of sashes) {
-          const width = parseFloat(sash.width?.toString() || "0");
-          const height = parseFloat(sash.height?.toString() || "0");
-          const widthM = width / 100;
-          const heightM = height / 100;
-          const areaM2 = widthM * heightM;
-          // Свойство quantity отсутствует у sash, использовать 1 по умолчанию
-          const quantity = 1;
-
-          // Списываем ткань
-          if (sash.fabricId) {
-            const fabric = allFabrics.find((f) => f.id === sash.fabricId);
-            const stock = fabricStock[sash.fabricId];
-
-            // Списываем даже если stock не найден, используем цену 0
-            if (fabric) {
-              const fabricMultiplier =
-                fabric.fabricType === "zebra" ? 2 : 1;
-              const fabricQty = areaM2 * fabricMultiplier * quantity;
-              const price = stock?.lastPrice || stock?.avgPrice || 0;
-
-              await storage.createWarehouseWriteoff({
-                orderId: orderId,
-                itemType: "fabric",
-                fabricId: sash.fabricId,
-                quantity: fabricQty.toFixed(4),
-                price: price.toFixed(2),
-                total: (fabricQty * price).toFixed(2),
-                date: today,
-                userId: userId,
-              });
-              writeoffsCreated++;
-            }
-          }
-
-          // Списываем комплектующие системы
-          if (sash.systemId) {
-            const system = allSystems.find((s) => s.id === sash.systemId);
-            if (system) {
-              // Получаем компоненты системы
-              const systemComps = await storage.getSystemComponents(
-                system.id
-              );
-
-              for (const sc of systemComps) {
-                const component = allComponents.find(
-                  (c) => c.id === sc.componentId
-                );
-                const stock = componentStock[sc.componentId];
-
-                // Списываем даже если stock не найден
-                if (component) {
-                  const compQuantity = parseFloat(
-                    sc.quantity?.toString() || "1"
-                  );
-                  const sizeSource = sc.sizeSource || null;
-                  const sizeMultiplier = parseFloat(
-                    sc.sizeMultiplier?.toString() || "1"
-                  );
-                  const unit = component.unit || "шт";
-
-                  let componentQty = compQuantity;
-                  const isMetric = ["м", "пм", "п.м.", "м.п."].includes(
-                    unit.toLowerCase()
-                  );
-
-                  if (isMetric) {
-                    if (sizeSource === "width") {
-                      componentQty = widthM * sizeMultiplier * compQuantity;
-                    } else if (sizeSource === "height") {
-                      componentQty =
-                        heightM * sizeMultiplier * compQuantity;
-                    } else {
-                      componentQty = widthM * sizeMultiplier * compQuantity;
-                    }
-                  }
-
-                  // Умножаем на количество створок
-                  componentQty *= quantity;
-
-                  const price = stock?.lastPrice || stock?.avgPrice || 0;
-
-                  await storage.createWarehouseWriteoff({
-                    orderId: orderId,
-                    itemType: "component",
-                    componentId: sc.componentId,
-                    quantity: componentQty.toFixed(4),
-                    price: price.toFixed(2),
-                    total: (componentQty * price).toFixed(2),
-                    date: today,
-                    userId: userId,
-                  });
-                  writeoffsCreated++;
-                }
-              }
-            }
-          }
-
-          // Списываем компонент напрямую (для заказов товара)
-          if (sash.componentId && !sash.systemId) {
-            const component = allComponents.find(
-              (c) => c.id === sash.componentId
-            );
-            const stock = componentStock[sash.componentId];
-
-            if (component) {
-              const componentQty = quantity; // quantity уже парсится из sash.quantity
-              const price = stock?.lastPrice || stock?.avgPrice || 0;
-
-              await storage.createWarehouseWriteoff({
-                orderId: orderId,
-                itemType: "component",
-                componentId: sash.componentId,
-                quantity: componentQty.toFixed(4),
-                price: price.toFixed(2),
-                total: (componentQty * price).toFixed(2),
-                date: today,
-                userId: userId,
-              });
-              writeoffsCreated++;
-            }
-          }
-        }
-      }
+      const r = await writeOffOnce(userId, orderId, "Готов", opts);
+      if (r) return r;
     }
 
     // 4. Отгружен → если материалы ещё не были списаны (пропустили "Готов"), списываем
@@ -1226,236 +1050,8 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
         }
       }
 
-      const existingWriteoffs =
-        await storage.getWarehouseWriteoffsByOrderId(orderId);
-
-      if (existingWriteoffs.length === 0) {
-        // Материалы не списаны — выполняем списание как при "Готов"
-        const sashes = await storage.getOrderSashes(orderId);
-
-        const validation = await validateSashOrderStock(
-          userId,
-          sashes
-        );
-        if (!validation.valid) {
-          return reply(400, {
-            message:
-              "Невозможно изменить статус на 'Отгружен'. Недостаточно материалов на складе",
-            errors: validation.errors,
-            stockError: true,
-          });
-        }
-
-        const allFabrics = await storage.getFabrics(userId);
-        const allSystems = await storage.getSystems(userId);
-        const allComponents = await storage.getComponents(userId);
-
-        const receipts = await storage.getWarehouseReceipts(userId);
-        const writeoffs = await storage.getWarehouseWriteoffs(userId);
-
-        // Рассчитываем текущие остатки тканей
-        const fabricStock: Record<
-          string,
-          {
-            quantity: number;
-            totalReceived: number;
-            avgPrice: number;
-            totalValue: number;
-            lastPrice: number;
-          }
-        > = {};
-        for (const receipt of receipts) {
-          const items = await storage.getWarehouseReceiptItems(receipt.id);
-          for (const item of items.filter((i) => i.fabricId)) {
-            if (!fabricStock[item.fabricId!]) {
-              fabricStock[item.fabricId!] = {
-                quantity: 0,
-                totalReceived: 0,
-                avgPrice: 0,
-                totalValue: 0,
-                lastPrice: 0,
-              };
-            }
-            const qty = parseFloat(item.quantity?.toString() || "0");
-            const price = parseFloat(item.price?.toString() || "0");
-            fabricStock[item.fabricId!].quantity += qty;
-            fabricStock[item.fabricId!].totalReceived += qty;
-            fabricStock[item.fabricId!].totalValue += qty * price;
-            fabricStock[item.fabricId!].lastPrice = price;
-          }
-        }
-        for (const wo of writeoffs) {
-          if (wo.fabricId && fabricStock[wo.fabricId]) {
-            fabricStock[wo.fabricId].quantity -= parseFloat(
-              wo.quantity?.toString() || "0"
-            );
-          }
-        }
-        for (const id of Object.keys(fabricStock)) {
-          if (fabricStock[id].totalReceived > 0) {
-            fabricStock[id].avgPrice =
-              fabricStock[id].totalValue / fabricStock[id].totalReceived;
-          }
-        }
-
-        // Рассчитываем текущие остатки комплектующих
-        const componentStock: Record<
-          string,
-          {
-            quantity: number;
-            totalReceived: number;
-            avgPrice: number;
-            totalValue: number;
-            lastPrice: number;
-          }
-        > = {};
-        for (const receipt of receipts) {
-          const items = await storage.getWarehouseReceiptItems(receipt.id);
-          for (const item of items.filter((i) => i.componentId)) {
-            if (!componentStock[item.componentId!]) {
-              componentStock[item.componentId!] = {
-                quantity: 0,
-                totalReceived: 0,
-                avgPrice: 0,
-                totalValue: 0,
-                lastPrice: 0,
-              };
-            }
-            const qty = parseFloat(item.quantity?.toString() || "0");
-            const price = parseFloat(item.price?.toString() || "0");
-            componentStock[item.componentId!].quantity += qty;
-            componentStock[item.componentId!].totalReceived += qty;
-            componentStock[item.componentId!].totalValue += qty * price;
-            componentStock[item.componentId!].lastPrice = price;
-          }
-        }
-        for (const wo of writeoffs) {
-          if (wo.componentId && componentStock[wo.componentId]) {
-            componentStock[wo.componentId].quantity -= parseFloat(
-              wo.quantity?.toString() || "0"
-            );
-          }
-        }
-        for (const id of Object.keys(componentStock)) {
-          if (componentStock[id].totalReceived > 0) {
-            componentStock[id].avgPrice =
-              componentStock[id].totalValue /
-              componentStock[id].totalReceived;
-          }
-        }
-
-        const today = new Date().toISOString().split("T")[0];
-
-        for (const sash of sashes) {
-          const width = parseFloat(sash.width?.toString() || "0");
-          const height = parseFloat(sash.height?.toString() || "0");
-          const widthM = width / 100;
-          const heightM = height / 100;
-          const areaM2 = widthM * heightM;
-          const quantity = 1;
-
-          if (sash.fabricId) {
-            const fabric = allFabrics.find((f) => f.id === sash.fabricId);
-            const stock = fabricStock[sash.fabricId];
-
-            if (fabric) {
-              const fabricMultiplier =
-                fabric.fabricType === "zebra" ? 2 : 1;
-              const fabricQty = areaM2 * fabricMultiplier * quantity;
-              const price = stock?.lastPrice || stock?.avgPrice || 0;
-
-              await storage.createWarehouseWriteoff({
-                orderId: orderId,
-                itemType: "fabric",
-                fabricId: sash.fabricId,
-                quantity: fabricQty.toFixed(4),
-                price: price.toFixed(2),
-                total: (fabricQty * price).toFixed(2),
-                date: today,
-                userId: userId,
-              });
-            }
-          }
-
-          if (sash.systemId) {
-            const system = allSystems.find((s) => s.id === sash.systemId);
-            if (system) {
-              const systemComps = await storage.getSystemComponents(
-                system.id
-              );
-
-              for (const sc of systemComps) {
-                const component = allComponents.find(
-                  (c) => c.id === sc.componentId
-                );
-                const stock = componentStock[sc.componentId];
-
-                if (component) {
-                  const compQuantity = parseFloat(
-                    sc.quantity?.toString() || "1"
-                  );
-                  const sizeSource = sc.sizeSource || null;
-                  const sizeMultiplier = parseFloat(
-                    sc.sizeMultiplier?.toString() || "1"
-                  );
-                  const unit = component.unit || "шт";
-
-                  let componentQty = compQuantity;
-                  const isMetric = ["м", "пм", "п.м.", "м.п."].includes(
-                    unit.toLowerCase()
-                  );
-
-                  if (isMetric) {
-                    if (sizeSource === "width") {
-                      componentQty = widthM * sizeMultiplier * compQuantity;
-                    } else if (sizeSource === "height") {
-                      componentQty =
-                        heightM * sizeMultiplier * compQuantity;
-                    } else {
-                      componentQty = widthM * sizeMultiplier * compQuantity;
-                    }
-                  }
-
-                  const price = stock?.lastPrice || stock?.avgPrice || 0;
-
-                  await storage.createWarehouseWriteoff({
-                    orderId: orderId,
-                    itemType: "component",
-                    componentId: sc.componentId,
-                    quantity: componentQty.toFixed(4),
-                    price: price.toFixed(2),
-                    total: (componentQty * price).toFixed(2),
-                    date: today,
-                    userId: userId,
-                  });
-                }
-              }
-            }
-          }
-
-          if (sash.componentId && !sash.systemId) {
-            const component = allComponents.find(
-              (c) => c.id === sash.componentId
-            );
-            const stock = componentStock[sash.componentId];
-
-            if (component) {
-              const price = stock?.lastPrice || stock?.avgPrice || 0;
-
-              await storage.createWarehouseWriteoff({
-                orderId: orderId,
-                itemType: "component",
-                componentId: sash.componentId,
-                quantity: quantity.toFixed(4),
-                price: price.toFixed(2),
-                total: (quantity * price).toFixed(2),
-                date: today,
-                userId: userId,
-              });
-            }
-          }
-        }
-      }
+      const r = await writeOffOnce(userId, orderId, "Отгружен", opts);
+      if (r) return r;
     }
 
     const updated = await storage.updateOrder(orderId, {
@@ -1509,7 +1105,9 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
     authMiddleware,
     async (req: AuthRequest, res: Response) => {
       try {
-        const r = await applyOrderStatus(req.userId!, req.params.id, req.body.status);
+        const r = await applyOrderStatus(req.userId!, req.params.id, req.body.status, {
+          allowShortage: req.body?.allowShortage === true,
+        });
         res.status(r.code).json(r.body);
       } catch (error) {
         console.error("Update order status error:", error);
@@ -2158,7 +1756,7 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
    * Отметить готовность створок. Когда готово всё переданное и непереданного нет —
    * заказ становится «Готов» и материалы списываются (как выпуск продукции в УЭС).
    */
-  async function markReady(userId: string, orderId: string, sashIds: string[] | "all") {
+  async function markReady(userId: string, orderId: string, sashIds: string[] | "all", opts: StatusOptions = {}) {
     const order = await ownedOrder(userId, orderId);
     if (!order) return reply(404, { message: "Заказ не найден" });
     if (order.status === "Отгружен") return reply(400, { message: "Заказ уже отгружен" });
@@ -2184,7 +1782,7 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
 
     const readyCount = prod.filter((s) => s.productionStatus === "ready").length + ids.length;
     if (readyCount === prod.length && order.status !== "Готов") {
-      const r = await applyOrderStatus(userId, orderId, "Готов");
+      const r = await applyOrderStatus(userId, orderId, "Готов", opts);
       if (r.code !== 200) {
         // Материалов не хватило — готовность не фиксируем.
         await db
@@ -2201,7 +1799,7 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
     try {
       const [sash] = await db.select().from(orderSashesTable).where(eq(orderSashesTable.id, req.params.sashId));
       if (!sash) return res.status(404).json({ message: "Изделие не найдено" });
-      const r = await markReady(req.userId!, sash.orderId, [sash.id]);
+      const r = await markReady(req.userId!, sash.orderId, [sash.id], { allowShortage: req.body?.allowShortage === true });
       res.status(r.code).json(r.body);
     } catch (error) {
       console.error(`[${req.method} ${req.path}]`, error);
@@ -2211,7 +1809,7 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
 
   router.post("/orders/:id/production/ready", authMiddleware, async (req: AuthRequest, res: Response) => {
     try {
-      const r = await markReady(req.userId!, req.params.id, "all");
+      const r = await markReady(req.userId!, req.params.id, "all", { allowShortage: req.body?.allowShortage === true });
       res.status(r.code).json(r.body);
     } catch (error) {
       console.error(`[${req.method} ${req.path}]`, error);

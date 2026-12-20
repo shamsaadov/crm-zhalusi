@@ -5,6 +5,7 @@
 // «Связанные документы». Маршруты: /orders/new и /orders/doc/:id.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useShortageConfirm } from "@/components/shortage-confirm";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation, useParams, useSearch } from "wouter";
 import { Check, CheckCheck, ChevronDown, ExternalLink, Loader2, Pencil, Plus, Printer, RotateCcw, Scissors, Trash2 } from "lucide-react";
@@ -72,6 +73,7 @@ const isProductOrder = (o?: OrderWithRelations) =>
   !!o?.sashes?.length && o.sashes.every((s) => s.componentId && !s.systemId);
 
 export default function OrderDocumentPage() {
+  const shortage = useShortageConfirm();
   const params = useParams<{ id?: string }>();
   const id = params.id;
   const isNew = !id;
@@ -278,7 +280,7 @@ export default function OrderDocumentPage() {
       },
     });
   const setStatus = (next: string) =>
-    action.mutate(() => apiRequest("PATCH", `/api/orders/${id}/status`, { status: next }), {
+    action.mutate(() => shortage.run((allowShortage) => apiRequest("PATCH", `/api/orders/${id}/status`, { status: next, allowShortage })), {
       onSuccess: () => toast({ title: next === "Отгружен" ? "Заказ отгружен" : `Статус: ${next}` }),
     });
   const toggleMark = () =>
@@ -730,6 +732,7 @@ export default function OrderDocumentPage() {
       />
 
       <CuttingDialog open={cuttingOpen} onOpenChange={setCuttingOpen} orderId={id ?? null} orderNumber={order?.orderNumber} />
+      {shortage.dialog}
     </Layout>
   );
 }

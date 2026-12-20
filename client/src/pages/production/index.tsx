@@ -3,6 +3,7 @@
 // Когда готово всё изделия заказа, заказ становится «Готов» и материалы списываются.
 
 import { Fragment, useMemo, useState, type MouseEvent } from "react";
+import { useShortageConfirm } from "@/components/shortage-confirm";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, Loader2, RefreshCw, RotateCcw, Search } from "lucide-react";
@@ -81,6 +82,7 @@ const invalidate = () => {
 };
 
 export default function ProductionPage({ mode }: { mode: "work" | "ready" }) {
+  const shortage = useShortageConfirm();
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const [query, setQuery] = useState("");
@@ -101,7 +103,8 @@ export default function ProductionPage({ mode }: { mode: "work" | "ready" }) {
     toast({ title: "Не выполнено", description: err.errors?.join("\n") || e.message, variant: "destructive", duration: 9000 });
   };
   const act = useMutation({
-    mutationFn: async ({ url }: { url: string; done: string }) => (await apiRequest("POST", url)).json(),
+    mutationFn: async ({ url }: { url: string; done: string }) =>
+      (await shortage.run((allowShortage) => apiRequest("POST", url, allowShortage ? { allowShortage } : undefined))).json(),
     onSuccess: (r: { orderReady?: boolean }, v) => {
       invalidate();
       toast({ title: r?.orderReady ? "Заказ готов — материалы списаны" : v.done });
@@ -109,7 +112,8 @@ export default function ProductionPage({ mode }: { mode: "work" | "ready" }) {
     onError: showError,
   });
   const ship = useMutation({
-    mutationFn: (orderId: string) => apiRequest("PATCH", `/api/orders/${orderId}/status`, { status: "Отгружен" }),
+    mutationFn: (orderId: string) =>
+      shortage.run((allowShortage) => apiRequest("PATCH", `/api/orders/${orderId}/status`, { status: "Отгружен", allowShortage })),
     onSuccess: () => {
       invalidate();
       toast({ title: "Заказ отгружен" });
@@ -452,6 +456,7 @@ export default function ProductionPage({ mode }: { mode: "work" | "ready" }) {
           </div>
         )}
       </div>
+      {shortage.dialog}
     </Layout>
   );
 }

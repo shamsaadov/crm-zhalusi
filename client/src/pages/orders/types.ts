@@ -104,6 +104,8 @@ export interface CostCalculationDetails {
     fabricAvgPrice: number;
     fabricCost: number;
     fabricMultiplier: number;
+    /** Расход ткани на одно изделие с припусками, м². */
+    fabricQty?: number;
     componentsCost: number;
     componentsDetails: Array<{
       name: string;

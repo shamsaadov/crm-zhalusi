@@ -1,6 +1,7 @@
 import { format } from "date-fns";
 import { formatCurrency } from "@/components/status-badge";
 import { renderCuttingLayoutsHtml } from "./cutting-render";
+import { fabricLayers, fabricQtyM2, workshopCost } from "@shared/materials";
 import type {
   OrderWithRelations,
   FabricWithStock,
@@ -40,6 +41,7 @@ export function calculateCostPrice(
     let sashCost = 0;
     let fabricCost = 0;
     let fabricMultiplier = 1;
+    let fabricQty = 0;
     let componentsCost = 0;
     const componentsDetails: CostCalculationDetails["sashDetails"][0]["componentsDetails"] =
       [];
@@ -50,7 +52,7 @@ export function calculateCostPrice(
     if (width > 0 && height > 0) {
       const widthM = width / 100;
       const heightM = height / 100;
-      const areaM2 = widthM * heightM;
+      const system = systemId ? systems.find((s) => s.id === systemId) : undefined;
 
       if (fabricId) {
         const fabric: any = fabricStock.find((f) => f.id === fabricId);
@@ -62,17 +64,18 @@ export function calculateCostPrice(
           const stockPrice = fabric.stock?.avgPrice || 0;
           const manualPrice = parseFloat(fabric.price?.toString() || "0") || 0;
           fabricAvgPrice = stockPrice > 0 ? stockPrice : manualPrice;
-          fabricMultiplier = fabricType === "zebra" ? 2 : 1;
+          fabricMultiplier = fabricLayers(fabricType);
+          // Расход с припусками на раскрой (справочник систем).
+          fabricQty = fabricQtyM2(width, height, fabricType, system);
 
           if (fabricAvgPrice > 0) {
-            fabricCost = areaM2 * fabricAvgPrice * fabricMultiplier;
+            fabricCost = fabricQty * fabricAvgPrice;
             sashCost += fabricCost;
           }
         }
       }
 
       if (systemId) {
-        const system = systems.find((s) => s.id === systemId);
         if (system && system.components) {
           for (const component of system.components) {
             const compStock = componentStock.find((c) => c.id === component.id);
@@ -156,8 +159,8 @@ export function calculateCostPrice(
         }
       }
 
-      // Фиксированная надбавка 150 рублей за каждую створку
-      const sashFixedCost = 150;
+      // Работа цеха (оплата сборщику) за изделие — из справочника систем.
+      const sashFixedCost = workshopCost(system);
       sashCost += sashFixedCost;
 
       const totalSashCost = sashCost * quantity;
@@ -174,6 +177,7 @@ export function calculateCostPrice(
         fabricAvgPrice,
         fabricCost,
         fabricMultiplier,
+        fabricQty,
         componentsCost,
         componentsDetails,
         sashCost,

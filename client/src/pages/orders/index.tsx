@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
+import { useShortageConfirm } from "@/components/shortage-confirm";
 import { useAccess } from "@/lib/access";
 import { useLocation, useSearch } from "wouter";
 import { useQuery, useMutation, useInfiniteQuery } from "@tanstack/react-query";
@@ -47,6 +48,7 @@ const emptyProduct = (): ProductFormValues => ({
 // Журнал «Заказы покупателей» (ЗП). Документ открывается отдельной страницей
 // (/orders/doc/:id, /orders/new); здесь — только окно заказа товара.
 export default function OrdersPage() {
+  const shortage = useShortageConfirm();
   const { toast } = useToast();
   const [, setLocation] = useLocation();
   const [isProductOpen, setIsProductOpen] = useState(false);
@@ -212,7 +214,7 @@ export default function OrdersPage() {
 
   const updateStatusMutation = useMutation({
     mutationFn: ({ id, status }: { id: string; status: string }) =>
-      apiRequest("PATCH", `/api/orders/${id}/status`, { status }),
+      shortage.run((allowShortage) => apiRequest("PATCH", `/api/orders/${id}/status`, { status, allowShortage })),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/orders"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stock"] });
@@ -446,6 +448,7 @@ export default function OrdersPage() {
         orderId={cuttingOrderId}
         orderNumber={cuttingOrderNumber}
       />
+      {shortage.dialog}
     </Layout>
   );
 }

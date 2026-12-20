@@ -1,5 +1,6 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { mcpHandler } from "./mcp";
+import { componentQty, fabricQtyM2, workshopCost } from "@shared/materials";
 import { createServer, type Server } from "http";
 import https from "https";
 import { execSync } from "child_process";
@@ -1877,18 +1878,16 @@ ${dbContext}`,
           })
         );
 
-        // Cost formula: areaM2 × fabric.avgPrice × (zebra?2:1) + Σ components + 150 fixed per sash.
-        // Mirrors client/src/pages/orders/utils.ts::calculateCostPrice.
+        // Себестоимость по правилам shared/materials.ts (как на клиенте в
+        // client/src/pages/orders/utils.ts::calculateCostPrice): ткань с припусками
+        // + комплектующие системы + работа цеха.
         let totalCost = 0;
         for (const { sash: s, systemId, fabricId } of matchedPerSash) {
           const width = parseFloat(s.width?.toString() || "0");
           const height = parseFloat(s.height?.toString() || "0");
           const quantity = parseFloat((s as any).quantity?.toString() || "1");
           if (width <= 0 || height <= 0) continue;
-
-          const widthM = width / 100;
-          const heightM = height / 100;
-          const areaM2 = widthM * heightM;
+          const system = systemId ? allSystems.find((sys) => sys.id === systemId) : undefined;
 
           let sashCost = 0;
 
@@ -1896,8 +1895,7 @@ ${dbContext}`,
             const fabric = allFabrics.find((f) => f.id === fabricId);
             const avgPrice = fabricAvgPrice[fabricId] || 0;
             if (fabric && avgPrice > 0) {
-              const multiplier = fabric.fabricType === "zebra" ? 2 : 1;
-              sashCost += areaM2 * avgPrice * multiplier;
+              sashCost += fabricQtyM2(width, height, fabric.fabricType, system) * avgPrice;
             }
           }
 
@@ -1905,30 +1903,13 @@ ${dbContext}`,
             const sysComps = systemComponentsCache[systemId] || [];
             for (const comp of sysComps) {
               const compEntity = allComponents.find((c) => c.id === comp.componentId);
-              const unit = (compEntity?.unit || "шт").toLowerCase();
               const avgPrice = componentAvgPrice[comp.componentId] || 0;
               if (avgPrice <= 0) continue;
-
-              const compQty = parseFloat(comp.quantity?.toString() || "1");
-              const sizeMultiplier = parseFloat(comp.sizeMultiplier?.toString() || "1");
-              const sizeSource = comp.sizeSource || null;
-              const isMetric = ["м", "пм", "п.м.", "м.п."].includes(unit);
-
-              let sizeValue = 1;
-              if (isMetric && sizeSource === "width") sizeValue = widthM;
-              else if (isMetric && sizeSource === "height") sizeValue = heightM;
-              else if (isMetric && !sizeSource) sizeValue = widthM;
-
-              if (isMetric) {
-                sashCost += avgPrice * sizeValue * sizeMultiplier * compQty;
-              } else {
-                sashCost += avgPrice * compQty;
-              }
+              sashCost += avgPrice * componentQty(width, height, compEntity?.unit, comp);
             }
           }
 
-          // Фиксированная надбавка 150 ₽ за створку (как на клиенте).
-          sashCost += 150;
+          sashCost += workshopCost(system);
 
           totalCost += sashCost * quantity;
         }

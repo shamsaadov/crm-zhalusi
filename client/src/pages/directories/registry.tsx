@@ -9,6 +9,14 @@ import {
 } from "@shared/schema";
 import { fmtMoney } from "@/components/ues/report-kit";
 
+import {
+  DEFAULT_FABRIC_HEIGHT_ALLOWANCE_CM,
+  DEFAULT_FABRIC_WIDTH_ALLOWANCE_CM,
+  DEFAULT_WORKSHOP_COST,
+} from "@shared/materials";
+
+const allowance = (v: string | null | undefined, def: number) => (v == null || v === "" ? def : parseFloat(v));
+
 export type Row = Record<string, any>;
 
 export interface Option {
@@ -169,14 +177,39 @@ export const DIRECTORIES: DirectoryDef[] = [
       { header: "Ключ коэффициентов", cell: (r) => dash(r.systemKey), text: (r) => r.systemKey ?? "" },
       { header: "Множитель", cell: (r, c) => c.lookup("multipliers", r.multiplierId) },
       { header: "Цвет", cell: (r, c) => c.lookup("colors", r.colorId) },
-      { header: "Формула", cell: (r) => dash(r.formula), text: (r) => r.formula ?? "" },
+      {
+        header: "Припуски ткани, см",
+        cell: (r) => `${allowance(r.fabricWidthAllowanceCm, DEFAULT_FABRIC_WIDTH_ALLOWANCE_CM)} × ${allowance(r.fabricHeightAllowanceCm, DEFAULT_FABRIC_HEIGHT_ALLOWANCE_CM)}`,
+      },
+      { header: "Работа цеха", num: true, cell: (r) => money(r.workshopCost ?? DEFAULT_WORKSHOP_COST) },
     ],
     fields: [
       { name: "name", label: "Наименование", type: "text", required: true },
       { name: "systemKey", label: "Ключ коэффициентов", type: "select", options: { kind: "systemKeys" }, emptyLabel: "Не задан" },
       { name: "multiplierId", label: "Множитель", type: "select", options: { kind: "directory", key: "multipliers" }, emptyLabel: "Не задан" },
       { name: "colorId", label: "Цвет", type: "select", options: { kind: "directory", key: "colors" }, emptyLabel: "Не указан" },
-      { name: "formula", label: "Формула", type: "text" },
+      {
+        name: "fabricWidthAllowanceCm",
+        label: "Припуск ткани по ширине, см",
+        type: "number",
+        placeholder: String(DEFAULT_FABRIC_WIDTH_ALLOWANCE_CM),
+        hint: `Добавляется к ширине изделия при расчёте расхода ткани. Пусто — ${DEFAULT_FABRIC_WIDTH_ALLOWANCE_CM} см.`,
+      },
+      {
+        name: "fabricHeightAllowanceCm",
+        label: "Припуск ткани по высоте, см",
+        type: "number",
+        placeholder: String(DEFAULT_FABRIC_HEIGHT_ALLOWANCE_CM),
+        hint: `Добавляется к высоте (у зебры — к двойной высоте). Пусто — ${DEFAULT_FABRIC_HEIGHT_ALLOWANCE_CM} см.`,
+      },
+      {
+        name: "workshopCost",
+        label: "Работа цеха за изделие",
+        type: "money",
+        placeholder: String(DEFAULT_WORKSHOP_COST),
+        hint: `Оплата сборщику, входит в себестоимость. Пусто — ${DEFAULT_WORKSHOP_COST} ₽.`,
+      },
+      { name: "formula", label: "Заметка", type: "text", hint: "Только для себя — в расчётах не участвует." },
     ],
   },
   {

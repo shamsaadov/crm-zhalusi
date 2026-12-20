@@ -4,12 +4,15 @@ import { QueryClient, QueryFunction } from "@tanstack/react-query";
 export class ApiError extends Error {
   errors?: string[];
   stockError?: boolean;
-  
-  constructor(message: string, errors?: string[], stockError?: boolean) {
+  /** Полный ответ сервера (например, canOverride при нехватке материалов). */
+  data?: any;
+
+  constructor(message: string, errors?: string[], stockError?: boolean, data?: any) {
     super(message);
     this.name = "ApiError";
     this.errors = errors;
     this.stockError = stockError;
+    this.data = data;
   }
 }
 
@@ -19,15 +22,17 @@ async function throwIfResNotOk(res: Response) {
     let message = text;
     let errors: string[] | undefined;
     let stockError: boolean | undefined;
+    let data: any;
     try {
       const json = JSON.parse(text);
       message = json.message || text;
       errors = json.errors;
       stockError = json.stockError;
+      data = json;
     } catch {
       // Not JSON, use as-is
     }
-    throw new ApiError(message, errors, stockError);
+    throw new ApiError(message, errors, stockError, data);
   }
 }
 
