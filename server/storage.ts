@@ -47,6 +47,7 @@ import {
   type InsertFabric,
   type Dealer,
   type InsertDealer,
+  CASH_ADJUSTMENT_TYPE,
   type Cashbox,
   type InsertCashbox,
   type System,
@@ -131,6 +132,8 @@ export interface FinanceOperationFilters {
   type?: string;
   search?: string;
   draftsOnly?: boolean;
+  /** Корректировки остатков касс — не приход и не расход: только в общем журнале. */
+  withAdjustments?: boolean;
 }
 
 export interface WarehouseFilters {
@@ -1076,6 +1079,9 @@ export class DatabaseStorage implements IStorage {
     filters?: FinanceOperationFilters
   ): Promise<FinanceOperation[]> {
     const conditions = [eq(financeOperations.userId, userId)];
+    if (!filters?.withAdjustments) {
+      conditions.push(sql`${financeOperations.operationType} is distinct from ${CASH_ADJUSTMENT_TYPE}`);
+    }
 
     if (filters?.draftsOnly) {
       conditions.push(eq(financeOperations.isDraft, true));
@@ -1132,6 +1138,9 @@ export class DatabaseStorage implements IStorage {
     const cursor = params.cursor;
 
     const conditions = [eq(financeOperations.userId, userId)];
+    if (!filters?.withAdjustments) {
+      conditions.push(sql`${financeOperations.operationType} is distinct from ${CASH_ADJUSTMENT_TYPE}`);
+    }
     if (filters?.draftsOnly) {
       conditions.push(eq(financeOperations.isDraft, true));
     } else if (!includeDrafts) {

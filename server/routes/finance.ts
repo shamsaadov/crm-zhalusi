@@ -3,6 +3,7 @@ import type { Actor } from "../access";
 import { storage } from "../storage";
 import { logAudit } from "../audit";
 import {
+  CASH_ADJUSTMENT_TYPE,
   EXPENSE_OPERATION_TYPES,
   FINANCE_TYPES,
   INCOME_OPERATION_TYPES,
@@ -87,6 +88,10 @@ function validateOperation(data: Record<string, unknown>, partial: boolean): str
   return null;
 }
 
+const ADJUSTMENT_DENIED = "Корректировку остатка кассы меняет только собственник";
+const adjustmentDenied = (req: AuthRequest, op: { operationType: string | null }) =>
+  op.operationType === CASH_ADJUSTMENT_TYPE && !!req.actor && !req.actor.isOwner;
+
 export function createFinanceRouter(authMiddleware: AuthMiddleware): Router {
   const router = Router();
 
@@ -158,7 +163,7 @@ export function createFinanceRouter(authMiddleware: AuthMiddleware): Router {
           const operations = await storage.getFinanceOperations(
             req.userId!,
             includeDrafts || draftsOnly,
-            { type, cashboxId, from, to, search, draftsOnly }
+            { type, cashboxId, from, to, search, draftsOnly, withAdjustments: !type }
           );
           const enriched = operations.map(enrichOperation);
           res.json(enriched);
@@ -243,6 +248,9 @@ export function createFinanceRouter(authMiddleware: AuthMiddleware): Router {
         if (!before || before.userId !== req.userId) {
           return res.status(404).json({ message: "Операция не найдена" });
         }
+        if (before.operationType === CASH_ADJUSTMENT_TYPE) {
+          return res.status(400).json({ message: "Корректировку остатка не правят — отмените её и сделайте новую" });
+        }
         const data = pickEditable(req.body);
         // Прежний журнал меняет тип операции, не зная про вид операции: если старый
         // вид к новому типу не подходит — сбрасываем его, он выведется заново.
@@ -289,6 +297,7 @@ export function createFinanceRouter(authMiddleware: AuthMiddleware): Router {
         if (!before || before.userId !== req.userId) {
           return res.status(404).json({ message: "Операция не найдена" });
         }
+        if (adjustmentDenied(req, before)) return res.status(403).json({ message: ADJUSTMENT_DENIED });
         await storage.softDeleteFinanceOperation(req.params.id);
 
         logAudit({
@@ -316,6 +325,7 @@ export function createFinanceRouter(authMiddleware: AuthMiddleware): Router {
         if (!existing || existing.userId !== req.userId) {
           return res.status(404).json({ message: "Операция не найдена" });
         }
+        if (adjustmentDenied(req, existing)) return res.status(403).json({ message: ADJUSTMENT_DENIED });
         const operation = await storage.restoreFinanceOperation(req.params.id);
         res.json(operation);
       } catch (error) {

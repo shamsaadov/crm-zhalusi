@@ -78,7 +78,7 @@ export function AdjustmentDialog({ target, onClose }: { target: AdjustTarget | n
     <Dialog open={!!target} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Корректировка остатка</DialogTitle>
+          <DialogTitle>Инвентаризация: фактический остаток</DialogTitle>
         </DialogHeader>
         {target && (
           <div className="space-y-3 text-[13px]">

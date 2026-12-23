@@ -233,6 +233,13 @@ export function useOrderEditor({ dealers, systems, fabrics, fabricStock, compone
     [fabricStock, componentStock, systems]
   );
 
+  // Склад или закупка под заказ загрузились позже заказа — расчёт обновляем.
+  // Сохранённую в заказе себестоимость это не меняет.
+  useEffect(() => {
+    const sashes = (form.getValues("sashes") || []) as SashFormValues[];
+    if (sashes.length) recalcCost(sashes);
+  }, [form, recalcCost]);
+
   /** Заказ с сервера → форма (каждая створка отдельной строкой). */
   const loadOrder = useCallback(
     (order: OrderWithRelations) => {

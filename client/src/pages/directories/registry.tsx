@@ -242,14 +242,13 @@ export const DIRECTORIES: DirectoryDef[] = [
     key: "dealers",
     title: "Дилеры",
     recordTitle: (r) => r.fullName,
-    description: "Покупатели: начальные долги, ставки цеха и вход в приложение",
+    description: "Покупатели: начальные долги и ставки цеха",
     icon: "Д",
     api: "/api/dealers",
     columns: [
       { header: "ФИО / наименование", cell: (r) => <b>{r.fullName}</b>, text: (r) => r.fullName },
       { header: "Город", cell: (r) => dash(r.city), text: (r) => r.city ?? "" },
       { header: "Телефон", cell: (r) => dash(r.phone), text: (r) => r.phone ?? "" },
-      { header: "Приложение", cell: (r) => (r.login ? <span className="ues-pos">{r.login}</span> : <span className="ues-muted">нет входа</span>), text: (r) => r.login ?? "" },
       { header: "Начальный долг", num: true, cell: (r) => money(r.openingBalance) },
       // API отдаёт баланс со знаком «минус — дилер должен нам»; показываем долг положительным.
       { header: "Долг по всем заказам", num: true, cell: (r) => (typeof r.balance === "number" ? debt(-r.balance) : "—") },
@@ -261,15 +260,8 @@ export const DIRECTORIES: DirectoryDef[] = [
       { name: "openingBalance", label: "Начальный долг", type: "money", hint: "Больше нуля — дилер должен нам, меньше нуля — его аванс." },
       { name: "workshopRateRulon", label: "Ставка цеха, рулонные", type: "number" },
       { name: "workshopRateZebra", label: "Ставка цеха, зебра", type: "number" },
-      { name: "login", label: "Логин в приложении", type: "text" },
-      { name: "password", label: "Пароль в приложении", type: "password", placeholder: "Оставьте пустым, чтобы не менять" },
     ],
     defaults: { openingBalance: "0", workshopRateRulon: "28", workshopRateZebra: "28" },
-    toPayload: (v) => {
-      const out: Record<string, unknown> = { ...v };
-      if (!v.password) delete out.password;
-      return out;
-    },
     deleteWarning: "Заказы и платежи дилера останутся, но потеряют связь с ним.",
   },
   {

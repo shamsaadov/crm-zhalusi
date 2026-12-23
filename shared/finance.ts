@@ -1,6 +1,7 @@
 // Общая для клиента и сервера логика видов операций (как ПКО/РКО в УЭС).
 
 import {
+  CASH_ADJUSTMENT_TYPE,
   EXPENSE_OPERATION_TYPES,
   INCOME_OPERATION_TYPES,
   type ExpenseOperationType,
@@ -36,8 +37,9 @@ export function isExpenseOperationType(v: unknown): v is ExpenseOperationType {
 export function resolveOperationType(
   op: OperationLike,
   article?: ArticleLike | null
-): IncomeOperationType | ExpenseOperationType | "Перемещение" {
+): IncomeOperationType | ExpenseOperationType | "Перемещение" | typeof CASH_ADJUSTMENT_TYPE {
   if (op.type === "transfer") return "Перемещение";
+  if (op.operationType === CASH_ADJUSTMENT_TYPE) return CASH_ADJUSTMENT_TYPE;
   if (op.type === "supplier_payment") return "Оплата поставщику";
   if (op.type === "income") {
     if (isIncomeOperationType(op.operationType)) return op.operationType;

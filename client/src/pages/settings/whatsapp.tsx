@@ -186,7 +186,8 @@ export default function WhatsappSettingsPage() {
           </label>
           {!connected && <p className="mt-1 text-[12px] text-[var(--ues-muted)]">Сначала подключите Wappi.</p>}
           <div className={cn("mt-3 grid gap-1.5", !s.enabled && "opacity-60")}>
-            {Object.entries(s.eventLabels).map(([key, label]) => (
+            {/* «Сообщения и рассылки» слала страница приложения — её больше нет. */}
+            {Object.entries(s.eventLabels).filter(([key]) => key !== "message").map(([key, label]) => (
               <label key={key} className="flex items-center gap-2 text-[13px]">
                 <input
                   type="checkbox"

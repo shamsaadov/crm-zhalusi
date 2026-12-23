@@ -28,7 +28,6 @@ import DashboardPage from "@/pages/dashboard";
 import KanbanPage from "@/pages/kanban";
 import AuditLogPage from "@/pages/audit-log";
 import NotificationsPage from "@/pages/notifications";
-import AppNotificationsPage from "@/pages/app-notifications";
 import SectionPage from "@/pages/section";
 import DeletionsPage from "@/pages/settings/deletions";
 import WhatsappSettingsPage from "@/pages/settings/whatsapp";
@@ -53,6 +52,7 @@ import BalanceReportPage from "@/pages/reports/balance";
 import { WorkspaceTabsProvider } from "@/lib/workspace-tabs";
 import { UnsavedGuardDialog, useGuardedLocation } from "@/lib/unsaved-guard";
 import StaffSettingsPage from "@/pages/settings/staff";
+import CashAdjustmentsPage from "@/pages/settings/cash";
 import ShopBoardPage from "@/pages/shop";
 import { useAccess } from "@/lib/access";
 import { Layout } from "@/components/layout";
@@ -219,6 +219,9 @@ function Router() {
       <Route path="/settings/staff">
         <ProtectedRoute component={StaffSettingsPage} />
       </Route>
+      <Route path="/settings/cash">
+        <ProtectedRoute component={CashAdjustmentsPage} />
+      </Route>
       <Route path="/settings/whatsapp">
         <ProtectedRoute component={WhatsappSettingsPage} />
       </Route>
@@ -251,9 +254,6 @@ function Router() {
       </Route>
       <Route path="/notifications">
         <ProtectedRoute component={NotificationsPage} />
-      </Route>
-      <Route path="/app-notifications">
-        <ProtectedRoute component={AppNotificationsPage} />
       </Route>
       <Route path="/profile">
         <ProtectedRoute component={ProfilePage} />

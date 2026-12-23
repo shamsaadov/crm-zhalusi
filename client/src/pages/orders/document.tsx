@@ -36,6 +36,7 @@ import { useOrderEditor, type MeasurementWithSashes } from "./use-order-editor";
 import { OrderLines } from "./order-lines";
 import { CostCalculationDialog } from "./cost-calculation-dialog";
 import { CuttingDialog } from "./cutting-dialog";
+import { fmtQty } from "@/pages/warehouse/common";
 import { printCustomerInvoice, printInvoice } from "./utils";
 
 /** Замер, который журнал передаёт в новый документ (через sessionStorage). */
@@ -44,6 +45,18 @@ export const MEASUREMENT_KEY = "order-from-measurement";
 interface Related {
   payments: { id: string; date: string; amount: string; isDraft: boolean | null; deletedAt: string | null; comment: string | null }[];
   writeoff: { date: string; lines: number; total: string } | null;
+  /** Куплено под этот заказ; цены нет, если себестоимость скрыта. */
+  purchases: {
+    receiptId: string;
+    date: string;
+    supplier: string | null;
+    itemType: "fabric" | "component";
+    itemId: string;
+    name: string | null;
+    quantity: string;
+    price: string | null;
+    total: string | null;
+  }[];
   production: { total: number; sent: number; ready: number; sentAt: string | null; readyAt: string | null };
   shippedAt: string | null;
 }
@@ -70,6 +83,14 @@ const WRITE_KEYS = [
 ];
 const invalidateAll = () => WRITE_KEYS.forEach((k) => queryClient.invalidateQueries({ queryKey: [k] }));
 
+function withOwnPrice<T extends FabricWithStock | ComponentWithStock>(list: T[], own: Map<string, { qty: number; total: number }>): T[] {
+  if (own.size === 0) return list;
+  return list.map((x) => {
+    const o = own.get(x.id);
+    return o && o.qty > 0 ? { ...x, stock: { ...x.stock, avgPrice: o.total / o.qty } } : x;
+  });
+}
+
 const isProductOrder = (o?: OrderWithRelations) =>
   !!o?.sashes?.length && o.sashes.every((s) => s.componentId && !s.systemId);
 
@@ -89,7 +110,7 @@ function OrderDocument() {
   const search = useSearch();
   const { toast } = useToast();
   const { user } = useAuth();
-  const { showCosts } = useAccess();
+  const { showCosts, can } = useAccess();
   const { close } = useWorkspaceTabs();
   const [view, setView] = useState<"main" | "related">("main");
   const [sendOpen, setSendOpen] = useState(false);
@@ -107,8 +128,6 @@ function OrderDocument() {
   const catalogsReady = systemsQ.isSuccess && fabricsQ.isSuccess;
   const { data: stock } = useQuery<{ fabrics: FabricWithStock[]; components: ComponentWithStock[] }>({ queryKey: ["/api/stock"] });
   useQuery<Cashbox[]>({ queryKey: ["/api/cashboxes"] });
-  const fabricStock = stock?.fabrics ?? NO_FABRIC_STOCK;
-  const componentStock = stock?.components ?? NO_COMPONENT_STOCK;
 
   const {
     data: order,
@@ -129,8 +148,24 @@ function OrderDocument() {
   const { data: related } = useQuery<Related>({
     queryKey: ["/api/orders", id, "related"],
     queryFn: async () => (await apiRequest("GET", `/api/orders/${id}/related`)).json(),
-    enabled: !isNew && view === "related",
+    enabled: !isNew,
+    refetchOnMount: "always", // ткань под заказ могли оприходовать на другой вкладке
   });
+
+  // Себестоимость считаем по цене купленного под этот заказ, а не по средней склада.
+  const ownPrice = useMemo(() => {
+    const sums = new Map<string, { qty: number; total: number }>();
+    for (const b of related?.purchases ?? []) {
+      if (b.price == null || !(parseFloat(b.price) > 0)) continue;
+      const s = sums.get(b.itemId) ?? { qty: 0, total: 0 };
+      s.qty += parseFloat(b.quantity);
+      s.total += parseFloat(b.quantity) * parseFloat(b.price);
+      sums.set(b.itemId, s);
+    }
+    return sums;
+  }, [related]);
+  const fabricStock = useMemo(() => withOwnPrice(stock?.fabrics ?? NO_FABRIC_STOCK, ownPrice), [stock, ownPrice]);
+  const componentStock = useMemo(() => withOwnPrice(stock?.components ?? NO_COMPONENT_STOCK, ownPrice), [stock, ownPrice]);
 
   // В новом документе помеченные записи справочников не предлагаем.
   const live = <T extends { deletedAt?: Date | string | null }>(list: T[]) => (isNew ? list.filter((x) => !x.deletedAt) : list);
@@ -192,7 +227,12 @@ function OrderDocument() {
   const ready = order?.productionReady ?? 0;
   const unsent = total - sent;
   const salePrice = parseFloat(form.watch("salePrice") || "0");
-  const costPrice = parseFloat(form.watch("costPrice") || "0");
+  // Есть закупка под заказ — показываем настоящую: списанное, а до «Готов» расчёт по её цене.
+  // Работы цеха в списании нет — добавляем её из справочника систем.
+  const writtenOff = parseFloat(related?.writeoff?.total || "0");
+  const workshop = editor.costDetails?.sashDetails.reduce((sum, d) => sum + (d.sashFixedCost || 0) * (d.quantity || 1), 0) ?? 0;
+  const ownCost = related?.purchases.length ? (writtenOff > 0 ? writtenOff + workshop : editor.costDetails?.totalCost ?? 0) : 0;
+  const costPrice = ownCost || parseFloat(form.watch("costPrice") || "0");
   const dealerId = form.watch("dealerId");
   const dealer = dealers.find((d) => d.id === dealerId);
 
@@ -361,6 +401,7 @@ function OrderDocument() {
     needPosted ?? (shipped ? "Заказ отгружен" : product || total === 0 ? "В заказе нет изделий для производства" : unsent === 0 ? (ready >= total ? "Все изделия готовы" : "Все изделия переданы — готовность отмечает цех") : null);
   const readyToShip = status === "Готов" || (product && status !== "Отгружен");
   const shipBlock = needPosted ?? (shipped ? "Заказ уже отгружен" : ready < total && status === "Готов" ? `В заказе есть несделанные изделия: готово ${ready} из ${total}` : !readyToShip ? `Сначала производство: готово ${ready} из ${total}` : null);
+  const purchaseBlock = needPosted ?? (status === "Готов" || shipped ? "Материалы этого заказа уже списаны" : null);
   const receiptBlock = needPosted ?? ((order?.paymentState ?? "none") === "full" ? "Заказ оплачен полностью" : null);
 
   const workflow = isNew ? "Новый" : status;
@@ -442,6 +483,19 @@ function OrderDocument() {
               <span className="ues-action-icon" aria-hidden="true">К</span>
               К ПКО
             </button>
+            {can("warehouse", "edit") && (
+              <button
+                type="button"
+                className="ues-btn"
+                disabled={!!purchaseBlock}
+                title={purchaseBlock ?? "Оприходовать ткань, купленную под этот заказ: он спишет её по её цене"}
+                onClick={() => navigate(`/warehouse/receipt/new?order=${id}`)}
+                data-testid="button-receipt-for-order"
+              >
+                <span className="ues-action-icon" aria-hidden="true">П</span>
+                Поступление под заказ
+              </button>
+            )}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button type="button" className="ues-btn">
@@ -496,7 +550,10 @@ function OrderDocument() {
               <button type="button" role="tab" className={cn(view === "main" && "is-active")} onClick={() => setView("main")}>
                 Основное
               </button>
-              <button type="button" role="tab" className={cn(view === "related" && "is-active")} onClick={() => setView("related")}>
+              <button type="button" role="tab" className={cn(view === "related" && "is-active")} onClick={() => {
+                  setView("related");
+                  queryClient.invalidateQueries({ queryKey: ["/api/orders", id, "related"] });
+                }}>
                 Связанные документы
               </button>
             </div>
@@ -818,6 +875,26 @@ function RelatedDocs({ order, related, onOpen }: { order: OrderWithRelations; re
       marked: off,
     });
   }
+  related.purchases.forEach((b, i) => {
+    const unit = b.itemType === "fabric" ? " м²" : "";
+    rows.push({
+      key: `purchase-${i}`,
+      icon: "▣",
+      title: "Куплено под заказ",
+      meta: [
+        `от ${fmtDate(b.date)}`,
+        b.supplier,
+        b.name,
+        `${fmtQty(b.quantity)}${unit}`,
+        b.total != null ? `на сумму ${fmtMoney(parseFloat(b.total))}` : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      state: "Проведён",
+      good: true,
+      to: `/warehouse/receipt/${b.receiptId}`,
+    });
+  });
   if (p.sent > 0) {
     rows.push({
       key: "production",
@@ -837,7 +914,7 @@ function RelatedDocs({ order, related, onOpen }: { order: OrderWithRelations; re
       meta: `от ${fmtDate(related.writeoff.date)} · ${related.writeoff.lines} строк · на сумму ${fmtMoney(parseFloat(related.writeoff.total))}`,
       state: "Проведён",
       good: true,
-      to: "/warehouse/writeoffs",
+      to: `/warehouse/writeoffs?order=${order.id}`,
     });
   }
   if (related.shippedAt) {

@@ -26,14 +26,14 @@ type Need = SectionKey | "any" | "owner";
 
 const PATH_RULES: [RegExp, Need][] = [
   [/^\/(profile|notifications)(\/|$)/, "any"],
-  [/^\/settings\/staff(\/|$)/, "owner"],
+  [/^\/settings\/(staff|cash)(\/|$)/, "owner"],
   [/^\/(orders|kanban)(\/|$)/, "sales"],
   [/^\/production(\/|$)/, "production"],
   [/^\/warehouse(\/|$)/, "warehouse"],
   [/^\/finance(\/|$)/, "finance"],
   [/^\/(dashboard|reports)(\/|$)/, "reports"],
   [/^\/lists(\/|$)/, "directories"],
-  [/^\/(settings|audit-log|app-notifications)(\/|$)/, "settings"],
+  [/^\/(settings|audit-log)(\/|$)/, "settings"],
 ];
 
 /** Раздел меню (ключ из navigation.ts) → раздел прав. */

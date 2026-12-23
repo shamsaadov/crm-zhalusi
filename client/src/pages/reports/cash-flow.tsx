@@ -21,7 +21,7 @@ interface CashFlowReport {
   kpis: { opening: number; inflow: number; outflow: number; net: number; closing: number };
   sections: ReportSection[];
   result: { title: string; amount: number };
-  notes: { transfersBetween: number };
+  notes: { transfersBetween: number; adjustments: number };
   cashboxes: {
     id: string;
     name: string;
@@ -30,6 +30,7 @@ interface CashFlowReport {
     outflow: number;
     transferIn: number;
     transferOut: number;
+    adjustment: number;
     closing: number;
   }[];
 }
@@ -50,10 +51,13 @@ function CashFlowContent() {
       outflow: t.outflow + c.outflow,
       transferIn: t.transferIn + c.transferIn,
       transferOut: t.transferOut + c.transferOut,
+      adjustment: t.adjustment + c.adjustment,
       closing: t.closing + c.closing,
     }),
-    { opening: 0, inflow: 0, outflow: 0, transferIn: 0, transferOut: 0, closing: 0 }
+    { opening: 0, inflow: 0, outflow: 0, transferIn: 0, transferOut: 0, adjustment: 0, closing: 0 }
   );
+  // Колонка нужна, только если в периоде исправляли остатки касс.
+  const hasAdjustments = !!data?.cashboxes.some((c) => c.adjustment !== 0);
 
   return (
     <Layout title="ДДС" caption="Движение денежных средств">
@@ -101,6 +105,13 @@ function CashFlowContent() {
               </p>
             )}
 
+            {data.notes.adjustments !== 0 && (
+              <p className="text-[12.5px] text-[var(--ues-muted)]">
+                Корректировки остатков касс: {data.notes.adjustments > 0 ? "+" : "−"}
+                {fmtMoney(Math.abs(data.notes.adjustments))}. Это не поступление и не выплата, но остаток на конец меняют.
+              </p>
+            )}
+
             <div>
               <h2 className="ues-group-title mb-2">Остатки по кассам</h2>
               <div className="ues-table-wrap">
@@ -113,6 +124,7 @@ function CashFlowContent() {
                       <th className="num">Выплачено</th>
                       <th className="num">Перемещено в кассу</th>
                       <th className="num">Перемещено из кассы</th>
+                      {hasAdjustments && <th className="num">Корректировки</th>}
                       <th className="num">На конец</th>
                     </tr>
                   </thead>
@@ -125,6 +137,7 @@ function CashFlowContent() {
                         <td className="num">{fmtMoney(c.outflow)}</td>
                         <td className="num">{fmtMoney(c.transferIn)}</td>
                         <td className="num">{fmtMoney(c.transferOut)}</td>
+                        {hasAdjustments && <td className="num">{fmtMoney(c.adjustment)}</td>}
                         <td className={cn("num font-semibold", c.closing < 0 && "ues-neg")}>{fmtMoney(c.closing)}</td>
                       </tr>
                     ))}
@@ -138,6 +151,7 @@ function CashFlowContent() {
                         <td className="num">{fmtMoney(totals.outflow)}</td>
                         <td className="num">{fmtMoney(totals.transferIn)}</td>
                         <td className="num">{fmtMoney(totals.transferOut)}</td>
+                        {hasAdjustments && <td className="num">{fmtMoney(totals.adjustment)}</td>}
                         <td className="num">{fmtMoney(totals.closing)}</td>
                       </tr>
                     </tfoot>

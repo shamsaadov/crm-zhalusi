@@ -1,7 +1,7 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { storage } from "../storage";
 import { logAudit } from "../audit";
-import { oldestFirstForPrice } from "../purchase-price";
+import { generalPriceItems, oldestFirstForPrice } from "../purchase-price";
 
 interface AuthRequest extends Request {
   userId?: string;
@@ -31,7 +31,18 @@ function receiptItemFields(item: any) {
     quantity: item?.quantity,
     price: item?.price,
     total: item?.total,
+    orderId: item?.orderId || null,
   };
+}
+
+/** Заказы из строк «Под заказ» должны быть нашими. Возвращает текст ошибки. */
+async function checkItemOrders(userId: string, items: any): Promise<string | null> {
+  if (!Array.isArray(items)) return null;
+  for (const id of Array.from(new Set(items.map((i) => i?.orderId).filter(Boolean)))) {
+    const order = await storage.getOrder(String(id));
+    if (!order || order.userId !== userId) return "Заказ, под который куплен товар, не найден";
+  }
+  return null;
 }
 
 export function createWarehouseRouter(authMiddleware: AuthMiddleware): Router {
@@ -208,6 +219,8 @@ export function createWarehouseRouter(authMiddleware: AuthMiddleware): Router {
     async (req: AuthRequest, res: Response) => {
       try {
         const { items } = req.body;
+        const orderError = await checkItemOrders(req.userId!, items);
+        if (orderError) return res.status(400).json({ message: orderError });
         const receiptData = receiptFields(req.body);
 
         let total = 0;
@@ -258,7 +271,20 @@ export function createWarehouseRouter(authMiddleware: AuthMiddleware): Router {
         if (!existing || existing.userId !== req.userId) {
           return res.status(404).json({ message: "Поступление не найдено" });
         }
-        const { items } = req.body;
+        const orderError = await checkItemOrders(req.userId!, req.body.items);
+        if (orderError) return res.status(400).json({ message: orderError });
+        let { items } = req.body;
+        if (Array.isArray(items)) {
+          // Прежняя форма склада не знает про «Под заказ» — привязку не теряем.
+          const before = await storage.getWarehouseReceiptItems(req.params.id);
+          items = items.map((item: any) => {
+            if (!item || "orderId" in item) return item;
+            const at = before.findIndex((b) =>
+              item.itemType === "fabric" ? b.fabricId === item.fabricId : b.componentId === item.componentId
+            );
+            return at < 0 ? item : { ...item, orderId: before.splice(at, 1)[0].orderId };
+          });
+        }
         const receiptData = receiptFields(req.body);
         let total = 0;
         if (items && Array.isArray(items)) {
@@ -376,6 +402,20 @@ export function createWarehouseRouter(authMiddleware: AuthMiddleware): Router {
         );
         const allItems = itemsArrays.flat();
 
+        // Средняя и последняя цена — без купленного под конкретные заказы.
+        const general = new Map<string, { last: number; value: number; qty: number }>();
+        for (const item of generalPriceItems(allItems)) {
+          const id = item.fabricId ?? item.componentId;
+          if (!id) continue;
+          const g = general.get(id) ?? { last: 0, value: 0, qty: 0 };
+          const qty = parseFloat(item.quantity?.toString() || "0");
+          const price = parseFloat(item.price?.toString() || "0");
+          g.last = price || g.last;
+          g.value += qty * price;
+          g.qty += qty;
+          general.set(id, g);
+        }
+
         // Calculate fabric stock (receipts)
         const fabricStock: Record<
           string,
@@ -402,7 +442,6 @@ export function createWarehouseRouter(authMiddleware: AuthMiddleware): Router {
           const price = parseFloat(item.price?.toString() || "0");
           fabricStock[fabricId].quantity += qty;
           fabricStock[fabricId].totalReceived += qty;
-          fabricStock[fabricId].lastPrice = price || fabricStock[fabricId].lastPrice;
           fabricStock[fabricId].totalValue += qty * price;
           trackMovement(fabricId, receiptDate.get(item.receiptId), parseFloat(item.total?.toString() || "0"));
         }
@@ -449,7 +488,6 @@ export function createWarehouseRouter(authMiddleware: AuthMiddleware): Router {
           const price = parseFloat(item.price?.toString() || "0");
           componentStock[componentId].quantity += qty;
           componentStock[componentId].totalReceived += qty;
-          componentStock[componentId].lastPrice = price || componentStock[componentId].lastPrice;
           componentStock[componentId].totalValue += qty * price;
           trackMovement(componentId, receiptDate.get(item.receiptId), parseFloat(item.total?.toString() || "0"));
         }
@@ -462,17 +500,11 @@ export function createWarehouseRouter(authMiddleware: AuthMiddleware): Router {
           s.quantity -= parseFloat(wo.quantity?.toString() || "0");
         }
 
-        // Calculate average prices (based on total receipts value / total received quantity)
-        for (const id of Object.keys(fabricStock)) {
-          if (fabricStock[id].totalReceived > 0) {
-            fabricStock[id].avgPrice =
-              fabricStock[id].totalValue / fabricStock[id].totalReceived;
-          }
-        }
-        for (const id of Object.keys(componentStock)) {
-          if (componentStock[id].totalReceived > 0) {
-            componentStock[id].avgPrice =
-              componentStock[id].totalValue / componentStock[id].totalReceived;
+        for (const stock of [fabricStock, componentStock]) {
+          for (const id of Object.keys(stock)) {
+            const g = general.get(id);
+            stock[id].lastPrice = g?.last ?? 0;
+            stock[id].avgPrice = g && g.qty > 0 ? g.value / g.qty : 0;
           }
         }
 

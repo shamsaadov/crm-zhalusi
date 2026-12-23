@@ -16,6 +16,7 @@ import {
   type FinOperation,
 } from "../reports/financial";
 import {
+  CASH_ADJUSTMENT_TYPE,
   EXPENSE_OPERATION_TYPES,
   INCOME_OPERATION_TYPES,
 } from "@shared/schema";
@@ -347,4 +348,31 @@ test("Расчёты по датам: начало + увеличение − у
   assert.deepEqual(s.rows.map((r) => r.closing), [1500, 500, 300]);
   assert.deepEqual(s.pending.map((o) => o.orderNumber), [3]);
   assert.equal(partyStatement(settlementData(), "dealer", "нет такого", {}, "2026-11-01"), null);
+});
+
+test("корректировка остатка кассы: меняет остаток и капитал, но не прибыль и не обороты", () => {
+  const before = scenario();
+  const d = scenario();
+  d.operations.push(
+    op({ type: "income", amount: "700.50", date: "2026-09-15", operationType: CASH_ADJUSTMENT_TYPE }),
+    op({ type: "expense", amount: "200", date: "2026-09-16", cashboxId: "bank", operationType: CASH_ADJUSTMENT_TYPE })
+  );
+  const [from, to] = ["2026-09-01", "2026-09-30"];
+
+  assert.deepEqual(calculateProfitAndLoss(d, from, to)._core, calculateProfitAndLoss(before, from, to)._core);
+
+  const cf0 = calculateCashFlow(before, from, to);
+  const cf = calculateCashFlow(d, from, to);
+  assert.equal(cf.kpis.inflow, cf0.kpis.inflow);
+  assert.equal(cf.kpis.outflow, cf0.kpis.outflow);
+  assert.equal(cf.notes.adjustments, 500.5);
+  assert.equal(Math.round((cf.kpis.closing - cf0.kpis.closing) * 100), 50050);
+  assert.equal(cf.cashboxes.find((c) => c.id === "bank")!.adjustment, -200);
+  // Следующий период начинается с исправленного остатка.
+  assert.equal(calculateCashFlow(d, "2026-10-01", "2026-10-31").kpis.opening, cf.kpis.closing);
+
+  const b = calculateBalance(d, to);
+  assert.equal(b.kpis.difference, 0);
+  assert.equal(b.rows.find((r) => r.key === "cashAdjustments")!.amount, 500.5);
+  assert.deepEqual(partySettlements(d, to), partySettlements(before, to));
 });

@@ -16,7 +16,7 @@ import { fmtDate, fmtMoney, periodPreset } from "@/components/ues/report-kit";
 import { useStoredState } from "@/lib/report-query";
 import { cn } from "@/lib/utils";
 import { resolveOperationType } from "@shared/finance";
-import { EXPENSE_OPERATION_TYPES, INCOME_OPERATION_TYPES, type Cashbox, type FinanceOperation } from "@shared/schema";
+import { CASH_ADJUSTMENT_TYPE, EXPENSE_OPERATION_TYPES, INCOME_OPERATION_TYPES, type Cashbox, type FinanceOperation } from "@shared/schema";
 
 export type CashDocKind = "income" | "expense" | "transfer" | "all";
 
@@ -62,7 +62,8 @@ const KIND_CONFIG: Record<
   },
 };
 
-export function docCode(op: Pick<FinanceOperation, "type">) {
+export function docCode(op: Pick<FinanceOperation, "type" | "operationType">) {
+  if (op.operationType === CASH_ADJUSTMENT_TYPE) return "КОД";
   return op.type === "income" ? "ПКО" : op.type === "transfer" ? "ПД" : "РКО";
 }
 
@@ -211,7 +212,11 @@ export function FinanceJournal({ kind }: { kind: CashDocKind }) {
       );
   }, [ops, search, filters.operationType]);
 
-  const open = (id: string) => navigate(`/finance/doc/${id}`);
+  const open = (id: string) => {
+    // Корректировка остатка кассы открывается в своём разделе настроек.
+    const adjustment = ops.find((o) => o.id === id)?.operationType === CASH_ADJUSTMENT_TYPE;
+    navigate(adjustment ? "/settings/cash" : `/finance/doc/${id}`);
+  };
   const tableRef = useRef<HTMLDivElement>(null);
   useJournalBottomScroll(tableRef, rows.map(({ op }) => op.id));
 
@@ -297,7 +302,7 @@ export function FinanceJournal({ kind }: { kind: CashDocKind }) {
             type="button"
             className="ues-btn"
             onClick={() => setReceiptOpen(true)}
-            disabled={!selectedRow}
+            disabled={!selectedRow || selectedRow.operationType === CASH_ADJUSTMENT_TYPE}
             title={selectedRow ? "Чек выбранного документа" : "Выделите документ в списке"}
             data-testid="button-print-receipt"
           >

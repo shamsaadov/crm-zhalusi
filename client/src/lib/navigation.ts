@@ -18,7 +18,6 @@ import {
   Users,
   PackagePlus,
   Boxes,
-  PackageMinus,
   SlidersHorizontal,
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -33,7 +32,6 @@ import {
   LayoutDashboard,
   Bell,
   User,
-  Smartphone,
   Trash2,
   Layers,
   Wrench,
@@ -116,14 +114,13 @@ export const NAV_SECTIONS: NavSection[] = [
     title: "Склад",
     icon: Warehouse,
     path: "/section/warehouse",
-    description: "Поступления, остатки и списания материалов",
+    description: "Поступления, остатки и инвентаризация",
     groups: [
       {
         title: "Документы",
         items: [
           { title: "Поступления товаров", path: "/warehouse", code: "ПТ", icon: PackagePlus, description: "Приход тканей и комплектующих" },
-          { title: "Списания", path: "/warehouse/writeoffs", code: "СП", icon: PackageMinus, description: "Расход материалов в заказы" },
-          { title: "Корректировки остатков", path: "/warehouse/adjustments", code: "КО", icon: SlidersHorizontal, description: "Излишки и недостачи" },
+          { title: "Инвентаризация", path: "/warehouse/adjustments", code: "ИН", icon: SlidersHorizontal, description: "Излишки и недостачи" },
         ],
       },
       {
@@ -232,12 +229,13 @@ export const NAV_SECTIONS: NavSection[] = [
     title: "Настройки",
     icon: Settings,
     path: "/section/settings",
-    description: "Профиль и мобильное приложение",
+    description: "Сотрудники, кассы, WhatsApp и профиль",
     groups: [
       {
         title: "Администрирование",
         items: [
           { title: "Сотрудники и доступ", path: "/settings/staff", icon: ShieldCheck, description: "Менеджеры, должности, табло цеха" },
+          { title: "Корректировка касс", path: "/settings/cash", icon: Wallet, description: "Исправить остаток денег по факту" },
           { title: "Помеченные на удаление", path: "/settings/deletions", icon: Trash2, description: "Восстановление и окончательное удаление" },
           { title: "WhatsApp", path: "/settings/whatsapp", icon: MessageCircle, description: "Уведомления дилерам через Wappi" },
         ],
@@ -247,12 +245,6 @@ export const NAV_SECTIONS: NavSection[] = [
         items: [
           { title: "Профиль", path: "/profile", icon: User, description: "Имя, email и пароль входа" },
           { title: "Уведомления", path: "/notifications", icon: Bell, description: "События в системе" },
-        ],
-      },
-      {
-        title: "Приложение дилера",
-        items: [
-          { title: "Уведомления в приложение", path: "/app-notifications", icon: Smartphone, description: "Рассылки дилерам" },
         ],
       },
     ],

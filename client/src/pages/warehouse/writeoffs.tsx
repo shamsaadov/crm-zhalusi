@@ -1,10 +1,11 @@
-// Журнал «Списания» (СП): расход материалов в заказы и списания по корректировкам.
+// Материалы, списанные в заказ. Как в УЭС, отдельного пункта в меню нет: открывается
+// из заказа («Связанные документы»), ?order=<id> — только этот заказ. Без параметра — все.
 
 import { Fragment, useMemo, useRef, useState } from "react";
 import { useJournalBottomScroll } from "@/lib/journal-scroll";
 import { DayRow, groupByDay } from "@/components/ues/day-rows";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useSearch } from "wouter";
 import { Search } from "lucide-react";
 import { Layout } from "@/components/layout";
 import { PeriodToolbar, fmtDate, fmtMoney, periodPreset } from "@/components/ues/report-kit";
@@ -30,14 +31,15 @@ interface Group {
 export default function WriteoffsJournalPage() {
   const [period, setPeriod] = useStoredState("journal:writeoffs:period", () => periodPreset("month"));
   const [search, setSearch] = useState("");
-  const [open, setOpen] = useState<Set<string>>(new Set());
+  const orderId = new URLSearchParams(useSearch()).get("order");
+  const [open, setOpen] = useState<Set<string>>(() => new Set(orderId ? [`order:${orderId}`] : []));
   const { data = [], isLoading } = useQuery<WriteoffRow[]>({ queryKey: ["/api/warehouse/writeoffs"] });
 
   const groups = useMemo(() => {
     const q = search.trim().toLowerCase();
     const map = new Map<string, Group>();
     for (const w of data) {
-      if (w.date < period.from || w.date > period.to) continue;
+      if (orderId ? w.orderId !== orderId : w.date < period.from || w.date > period.to) continue;
       const name = w.fabric?.name ?? w.component?.name ?? "";
       const key = w.orderId ? `order:${w.orderId}` : `adj:${w.date}`;
       const title = w.orderId ? `Заказ №${w.order?.orderNumber ?? "?"}` : "Списание по корректировке";
@@ -50,7 +52,7 @@ export default function WriteoffsJournalPage() {
     }
     // Как в УЭС: старые сверху, новые снизу.
     return Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
-  }, [data, period, search]);
+  }, [data, period, search, orderId]);
   const tableRef = useRef<HTMLDivElement>(null);
   useJournalBottomScroll(tableRef, groups.map((g) => g.key));
 
@@ -64,7 +66,7 @@ export default function WriteoffsJournalPage() {
     });
 
   return (
-    <Layout title="Списания" caption="Журнал документов · СП">
+    <Layout title={orderId ? `Материалы: ${groups[0]?.title ?? "заказ"}` : "Списания"} caption="Склад · Расход материалов">
       <div className="space-y-3">
         <PeriodToolbar from={period.from} to={period.to} onChange={setPeriod}>
           <div className="relative ml-auto">

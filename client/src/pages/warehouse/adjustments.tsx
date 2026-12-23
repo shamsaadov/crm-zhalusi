@@ -1,4 +1,4 @@
-// Журнал «Корректировки остатков» (КО): излишки (оприходование) и недостачи.
+// Журнал «Инвентаризация» (ИН): излишки (оприходование) и недостачи.
 
 import { useMemo, useRef, useState } from "react";
 import { useJournalBottomScroll } from "@/lib/journal-scroll";
@@ -76,7 +76,7 @@ export default function AdjustmentsJournalPage() {
   );
 
   return (
-    <Layout title="Корректировки остатков" caption="Журнал документов · КО">
+    <Layout title="Инвентаризация" caption="Журнал документов · ИН">
       <div className="space-y-3">
         <PeriodToolbar from={period.from} to={period.to} onChange={setPeriod} />
         <div className="ues-toolbar">

@@ -4,7 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useLocation, useParams } from "wouter";
+import { useLocation, useParams, useSearch } from "wouter";
 import { Check, CheckCheck, ChevronDown, Copy, ExternalLink, Loader2, MoreHorizontal, Plus, Printer, RotateCcw, Trash2 } from "lucide-react";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
@@ -26,6 +26,8 @@ import { currentFullPath, useWorkspaceTabs } from "@/lib/workspace-tabs";
 import { useUnsavedGuard } from "@/lib/unsaved-guard";
 import { cn } from "@/lib/utils";
 import type { Component, Fabric, Supplier, WarehouseReceipt } from "@shared/schema";
+import { fabricQtyM2 } from "@shared/materials";
+import type { OrderWithRelations, SystemWithComponents } from "@/pages/orders/types";
 import { fabricWidthMeters, fmtQty } from "./common";
 
 interface ReceiptItem {
@@ -35,6 +37,7 @@ interface ReceiptItem {
   quantity: string | null;
   price: string | null;
   total: string | null;
+  orderId?: string | null;
 }
 
 interface ReceiptWithItems extends WarehouseReceipt {
@@ -49,6 +52,10 @@ interface Line {
   qtyInput: string;
   /** Ткань: цена за п.м.; комплектующее: цена за единицу. */
   priceInput: string;
+  /** Куплено под этот заказ: он спишет товар по этой цене. Пусто — просто на склад. */
+  orderId: string;
+  /** Подсказка: сколько п.м. (шт) нужно заказу по расчёту. */
+  need?: number;
   /** Исходные значения строки — отправляются без пересчёта, если строку не трогали. */
   original?: { quantity: string; price: string; total: string };
 }
@@ -56,6 +63,7 @@ interface Line {
 const NO_FABRICS: Fabric[] = [];
 const NO_SUPPLIERS: Supplier[] = [];
 const NO_COMPONENTS: Component[] = [];
+const NO_ORDERS: OrderWithRelations[] = [];
 
 let lineSeq = 0;
 const newLine = (itemType: Line["itemType"] = "fabric"): Line => ({
@@ -64,6 +72,7 @@ const newLine = (itemType: Line["itemType"] = "fabric"): Line => ({
   itemId: "",
   qtyInput: "",
   priceInput: "",
+  orderId: "",
 });
 
 const num = (v: string) => {
@@ -79,7 +88,8 @@ const escapeHtml = (v: string) =>
 /** Каждому поступлению — своя форма: новое всегда открывается пустым. */
 export default function ReceiptDocumentPage() {
   const { id } = useParams<{ id?: string }>();
-  return <ReceiptDocument key={id ?? "new"} />;
+  const search = useSearch();
+  return <ReceiptDocument key={!id || id === "new" ? `new?${search}` : id} />;
 }
 
 function ReceiptDocument() {
@@ -138,6 +148,7 @@ function ReceiptDocument() {
             itemId: it.fabricId ?? "",
             qtyInput: w > 0 ? String(round(qty / w, 2)) : String(qty),
             priceInput: w > 0 ? String(round(price * w, 2)) : String(price),
+            orderId: it.orderId ?? "",
             original,
           };
         }
@@ -147,12 +158,55 @@ function ReceiptDocument() {
           itemId: it.componentId ?? "",
           qtyInput: String(qty),
           priceInput: String(price),
+          orderId: it.orderId ?? "",
           original,
         };
       })
     );
     setDirty(false);
   }, [receipt, fabricsFetched, fabricById]);
+
+  // «Поступление под заказ» из заказа: ткани заказа уже в строках, остаётся метраж и цена.
+  const search = useSearch();
+  const forOrderId = isNew ? new URLSearchParams(search).get("order") : null;
+  const { data: orders = NO_ORDERS } = useQuery<OrderWithRelations[]>({ queryKey: ["/api/orders"] });
+  const { data: forOrder } = useQuery<OrderWithRelations>({
+    queryKey: ["/api/orders", forOrderId, "doc"],
+    queryFn: async () => (await apiRequest("GET", `/api/orders/${forOrderId}`)).json(),
+    enabled: !!forOrderId,
+  });
+  const { data: systems } = useQuery<SystemWithComponents[]>({ queryKey: ["/api/systems"], enabled: !!forOrderId });
+  const prefilled = useRef(false);
+  useEffect(() => {
+    if (!forOrder || !systems || !fabricsFetched || prefilled.current) return;
+    prefilled.current = true;
+    const m2 = new Map<string, number>();
+    const goods = new Map<string, number>();
+    for (const s of forOrder.sashes ?? []) {
+      if (s.fabricId) {
+        const qty = fabricQtyM2(num(String(s.width ?? "")), num(String(s.height ?? "")), fabricById.get(s.fabricId)?.fabricType, systems.find((x) => x.id === s.systemId));
+        m2.set(s.fabricId, (m2.get(s.fabricId) ?? 0) + qty);
+      } else if (s.componentId && !s.systemId) {
+        goods.set(s.componentId, (goods.get(s.componentId) ?? 0) + (num(String(s.quantity ?? "")) || 1));
+      }
+    }
+    const next: Line[] = [];
+    m2.forEach((qty, itemId) => {
+      const w = fabricWidthMeters(fabricById.get(itemId));
+      next.push({ ...newLine("fabric"), itemId, orderId: forOrder.id, need: w > 0 ? Math.ceil((qty / w) * 10) / 10 : undefined });
+    });
+    goods.forEach((qty, itemId) => next.push({ ...newLine("component"), itemId, orderId: forOrder.id, need: qty }));
+    setLines(next.length ? next : [{ ...newLine(), orderId: forOrder.id }]);
+  }, [forOrder, systems, fabricsFetched, fabricById]);
+
+  // Предлагаем заказы, материалы которых ещё не списаны; уже выбранный показываем всегда.
+  const orderOptions = (current: string) => [
+    { value: "", label: "На склад" },
+    ...orders
+      .filter((o) => o.id === current || (!o.deletedAt && !["Готов", "Отгружен"].includes(o.status || "Новый")))
+      .sort((a, b) => (b.orderNumber ?? 0) - (a.orderNumber ?? 0))
+      .map((o) => ({ value: o.id, label: `№${o.orderNumber}${o.dealer?.fullName ? ` · ${o.dealer.fullName}` : ""}` })),
+  ];
 
   /** Значения строки для склада: количество, цена за единицу хранения, сумма. */
   const computeLine = (l: Line) => {
@@ -173,6 +227,12 @@ function ReceiptDocument() {
   };
 
   const docTotal = lines.reduce((s, l) => s + parseFloat(computeLine(l).total), 0);
+
+  /** Привязка к заказу количество и цену не меняет — строка уходит без пересчёта. */
+  const setLineOrder = (key: string, orderId: string) => {
+    setLines((ls) => ls.map((l) => (l.key === key ? { ...l, orderId } : l)));
+    setDirty(true);
+  };
 
   const update = (key: string, patch: Partial<Line>) => {
     setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch, original: undefined } : l)));
@@ -199,7 +259,7 @@ function ReceiptDocument() {
   };
 
   const invalidate = () => {
-    for (const k of ["/api/warehouse", "/api/stock", "/api/suppliers", "/api/reports/balance", "/api/reports/settlements", "/api/dashboard"]) {
+    for (const k of ["/api/warehouse", "/api/orders", "/api/stock", "/api/suppliers", "/api/reports/balance", "/api/reports/settlements", "/api/dashboard"]) {
       queryClient.invalidateQueries({ queryKey: [k] });
     }
   };
@@ -219,6 +279,7 @@ function ReceiptDocument() {
             quantity: c.quantity,
             price: c.price,
             total: c.total,
+            orderId: l.orderId || null,
           };
         }),
       };
@@ -262,11 +323,17 @@ function ReceiptDocument() {
     if (validate()) save.mutate(andClose);
   };
 
-  // Новая строка того же вида, что и текущая (как «Добавить позицию · F12» в УЭС).
+  // Кнопки задают вид строки; F12 — ещё одна того же вида, что и текущая.
   const addLine = (itemType?: Line["itemType"]) => {
     const kind = itemType ?? lines.find((l) => l.key === active)?.itemType ?? lines.at(-1)?.itemType ?? "fabric";
-    const line = newLine(kind);
-    setLines((ls) => [...ls, line]);
+    // Приход под заказ: и следующая строка — под него же.
+    const line = { ...newLine(kind), orderId: forOrderId ?? "" };
+    // В новом документе одна пустая строка уже стоит: другой вид её заменяет, а не добавляется ниже.
+    setLines((ls) => {
+      const [only] = ls;
+      const blank = ls.length === 1 && only.itemType !== kind && !only.itemId && !only.qtyInput && !only.priceInput;
+      return blank ? [line] : [...ls, line];
+    });
     setActive(line.key);
     setDirty(true);
   };
@@ -302,7 +369,7 @@ function ReceiptDocument() {
     );
   }
 
-  const title = isNew ? "Поступление товаров (новое)" : receipt ? `Поступление товаров от ${fmtDate(receipt.date)}` : "Поступление товаров";
+  const title = isNew ? (forOrder ? `Поступление под заказ №${forOrder.orderNumber}` : "Поступление товаров (новое)") : receipt ? `Поступление товаров от ${fmtDate(receipt.date)}` : "Поступление товаров";
   const busy = save.isPending || remove.isPending;
   const supplier = suppliers.find((x) => x.id === supplierId);
   const party = settlements?.parties.find((p) => p.kind === "supplier" && p.id === supplierId);
@@ -512,41 +579,34 @@ ${printWithPrices ? `<div class="tot">Итого: ${escapeHtml(fmtMoney(docTotal
           {/* Табличная часть (ues-erp-lines) */}
           <section className="ues-erp-lines">
             <div className="ues-erp-lines-toolbar">
-              <div className="ues-split-btn ues-split-plain">
-                <button type="button" className="ues-btn h-8" disabled={marked} onClick={() => addLine()} data-testid="button-add-line">
-                  <Plus className="h-4 w-4" />
-                  Добавить позицию · F12
-                </button>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button type="button" className="ues-btn h-8 !px-1.5" disabled={marked} aria-label="Вид позиции">
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start">
-                    <DropdownMenuItem onClick={() => addLine("fabric")}>Ткань</DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => addLine("component")}>Комплектующее</DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-              <span className="text-[12px] text-[var(--ues-muted)]">Ткань — в погонных метрах и цене за п.м., на склад поступает в м² по ширине рулона.</span>
+              <button type="button" className="ues-btn h-8" disabled={marked} onClick={() => addLine("fabric")} data-testid="button-add-fabric">
+                <Plus className="h-4 w-4" />
+                Добавить ткань
+              </button>
+              <button type="button" className="ues-btn h-8" disabled={marked} onClick={() => addLine("component")} data-testid="button-add-component">
+                <Plus className="h-4 w-4" />
+                Добавить комплектующее
+              </button>
+              <span className="text-[12px] text-[var(--ues-muted)]">Ткань — в погонных метрах и цене за п.м., на склад поступает в м² по ширине рулона. F12 — ещё одна строка того же вида.</span>
             </div>
             <div className="ues-table-wrap">
               <table className="ues-table ues-lines-table ues-receipt-lines">
                 <colgroup>
-                  <col style={{ width: 42 }} />
+                  <col style={{ width: 36 }} />
                   <col />
-                  <col style={{ width: 120 }} />
-                  <col style={{ width: 64 }} />
-                  <col style={{ width: 120 }} />
-                  <col style={{ width: 130 }} />
-                  <col style={{ width: 120 }} />
-                  <col style={{ width: 40 }} />
+                  <col style={{ width: 140 }} />
+                  <col style={{ width: 110 }} />
+                  <col style={{ width: 48 }} />
+                  <col style={{ width: 96 }} />
+                  <col style={{ width: 104 }} />
+                  <col style={{ width: 90 }} />
+                  <col style={{ width: 36 }} />
                 </colgroup>
                 <thead>
                   <tr>
                     <th>№</th>
                     <th>Номенклатура</th>
+                    <th title="Заказ спишет этот товар по его цене, без усреднения">Под заказ</th>
                     <th className="text-right">Количество</th>
                     <th>Ед.</th>
                     <th className="text-right">Цена</th>
@@ -581,7 +641,7 @@ ${printWithPrices ? `<div class="tot">Итого: ${escapeHtml(fmtMoney(docTotal
                                   .map((it) => ({ value: it.id, label: it.name }))}
                                 value={l.itemId}
                                 onValueChange={(v) => update(l.key, { itemId: v })}
-                                placeholder={l.itemType === "fabric" ? "Выберите ткань" : "Выберите комплектующее"}
+                                placeholder="Выберите"
                                 searchPlaceholder="Поиск..."
                                 emptyText="Не найдено"
                                 disabled={marked}
@@ -590,13 +650,25 @@ ${printWithPrices ? `<div class="tot">Итого: ${escapeHtml(fmtMoney(docTotal
                             </div>
                           </div>
                         </td>
+                        <td data-testid={`select-line-order-${i}`}>
+                          <SearchableSelect
+                            options={orderOptions(l.orderId)}
+                            value={l.orderId}
+                            onValueChange={(v) => setLineOrder(l.key, v)}
+                            placeholder="На склад"
+                            searchPlaceholder="Номер или дилер"
+                            emptyText="Не найдено"
+                            disabled={marked}
+                            className="ues-cell-select"
+                          />
+                        </td>
                         <td>
                           <input
                             inputMode="decimal"
                             className={cn("ues-cell-input text-right font-semibold", errors[`${l.key}:qty`] && "is-invalid")}
                             title={errors[`${l.key}:qty`]}
                             value={l.qtyInput}
-                            placeholder="0"
+                            placeholder={l.need ? `нужно ≈ ${fmtQty(l.need)}` : "0"}
                             disabled={marked}
                             onChange={(e) => update(l.key, { qtyInput: e.target.value.replace(/[^\d,.]/g, "") })}
                             data-testid={`input-line-qty-${i}`}
@@ -650,8 +722,8 @@ ${printWithPrices ? `<div class="tot">Итого: ${escapeHtml(fmtMoney(docTotal
                   })}
                   {lines.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="ues-muted py-4 text-center">
-                        Добавьте позицию кнопкой «Добавить позицию» или клавишей F12
+                      <td colSpan={9} className="ues-muted py-4 text-center">
+                        Добавьте ткань или комплектующее кнопками выше
                       </td>
                     </tr>
                   )}

@@ -581,6 +581,8 @@ export const warehouseReceiptItems = pgTable("warehouse_receipt_items", {
   quantity: decimal("quantity", { precision: 12, scale: 2 }).notNull(),
   price: decimal("price", { precision: 12, scale: 2 }).notNull(),
   total: decimal("total", { precision: 12, scale: 2 }).notNull(),
+  // Куплено под заказ: он списывает этот материал по его собственной цене.
+  orderId: varchar("order_id").references(() => orders.id, { onDelete: "set null" }),
 });
 
 export const warehouseReceiptItemsRelations = relations(
@@ -1185,6 +1187,12 @@ export const EXPENSE_OPERATION_TYPES = [
   "Прочие расходы", // прочий расход в ОПиУ
 ] as const;
 export type ExpenseOperationType = (typeof EXPENSE_OPERATION_TYPES)[number];
+
+/**
+ * Корректировка остатка кассы (как «Корректировка остатка денег» в УЭС). В списки ПКО и РКО
+ * не входит: создаётся только в «Настройки → Корректировка касс».
+ */
+export const CASH_ADJUSTMENT_TYPE = "Корректировка остатка";
 
 export const OPERATION_TYPES = [
   ...INCOME_OPERATION_TYPES,

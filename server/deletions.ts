@@ -3,6 +3,7 @@
 // в «Настройки → Помеченные на удаление» и только если на него ничего не ссылается.
 
 import { sql } from "drizzle-orm";
+import { CASH_ADJUSTMENT_TYPE } from "@shared/schema";
 import { db } from "./db";
 
 type Exec = { execute: typeof db.execute };
@@ -61,7 +62,7 @@ const KINDS: Record<DeletableKind, KindDef> = {
   finance: {
     table: "finance_operations",
     category: "Денежный документ",
-    titleSql: `(case t.type when 'income' then 'ПКО' when 'transfer' then 'Перемещение' else 'РКО' end) || ' от ' || to_char(t.date, 'DD.MM.YYYY') || ' · ' || t.amount::text`,
+    titleSql: `(case when t.operation_type = 'Корректировка остатка' then 'Корректировка кассы' when t.type = 'income' then 'ПКО' when t.type = 'transfer' then 'Перемещение' else 'РКО' end) || ' от ' || to_char(t.date, 'DD.MM.YYYY') || ' · ' || t.amount::text`,
     finance: true,
     dependencies: [],
   },
@@ -165,6 +166,12 @@ async function owned(kind: DeletableKind, id: string, userId: string) {
   const r = await db.execute(
     sql`select 1 from ${ident(def.table)} where id = ${id} and user_id = ${userId} limit 1`
   );
+  return r.rows.length > 0;
+}
+
+/** Корректировка остатка кассы: отменяет и возвращает её только собственник. */
+export async function isCashAdjustment(id: string) {
+  const r = await db.execute(sql`select 1 from finance_operations where id = ${id} and operation_type = ${CASH_ADJUSTMENT_TYPE}`);
   return r.rows.length > 0;
 }
 

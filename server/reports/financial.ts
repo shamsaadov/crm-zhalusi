@@ -12,7 +12,7 @@
 //
 // Все суммы внутри — целые копейки. Наружу отдаются рубли с 2 знаками.
 
-import type { ExpenseOperationType, IncomeOperationType } from "@shared/schema";
+import { CASH_ADJUSTMENT_TYPE, type ExpenseOperationType, type IncomeOperationType } from "@shared/schema";
 import { resolveOperationType as resolveSharedOperationType } from "@shared/finance";
 
 // ---------- Входные данные ----------
@@ -151,7 +151,7 @@ function fmtDate(date: string | null | undefined) {
 export function resolveOperationType(
   op: FinOperation,
   expenseTypesById: Map<string, FinExpenseType>
-): IncomeOperationType | ExpenseOperationType | "Перемещение" {
+): IncomeOperationType | ExpenseOperationType | "Перемещение" | typeof CASH_ADJUSTMENT_TYPE {
   const article = op.expenseTypeId ? expenseTypesById.get(op.expenseTypeId) : undefined;
   return resolveSharedOperationType(op, article);
 }
@@ -507,14 +507,18 @@ const EXPENSE_GROUP_TITLES: Record<string, string> = {
 };
 
 /** Движение денег по кассе для одной операции (для отчёта по кассам). */
-function cashDeltaForBox(op: FinOperation, boxId: string): { in: number; out: number; tIn: number; tOut: number } {
+function cashDeltaForBox(
+  op: FinOperation,
+  boxId: string
+): { in: number; out: number; tIn: number; tOut: number; adj: number } {
   const kop = toKop(op.amount);
-  const r = { in: 0, out: 0, tIn: 0, tOut: 0 };
+  const r = { in: 0, out: 0, tIn: 0, tOut: 0, adj: 0 };
   if (op.type === "transfer") {
     if (op.toCashboxId === boxId) r.tIn = kop;
     if (op.fromCashboxId === boxId) r.tOut = kop;
   } else if (op.cashboxId === boxId) {
-    if (cashSign(op) > 0) r.in = kop;
+    if (op.operationType === CASH_ADJUSTMENT_TYPE) r.adj = cashSign(op) * kop;
+    else if (cashSign(op) > 0) r.in = kop;
     else if (cashSign(op) < 0) r.out = kop;
   }
   return r;
@@ -538,19 +542,21 @@ export function calculateCashFlow(
     let outflow = 0;
     let transferIn = 0;
     let transferOut = 0;
+    let adjustment = 0;
     for (const op of data.operations) {
       const d = cashDeltaForBox(op, b.id);
       if (op.date < from) {
-        opening += d.in - d.out + d.tIn - d.tOut;
+        opening += d.in - d.out + d.tIn - d.tOut + d.adj;
       } else if (op.date <= to) {
         inflow += d.in;
         outflow += d.out;
         transferIn += d.tIn;
         transferOut += d.tOut;
+        adjustment += d.adj;
       }
     }
-    const closing = opening + inflow - outflow + transferIn - transferOut;
-    return { id: b.id, name: b.name, opening, inflow, outflow, transferIn, transferOut, closing };
+    const closing = opening + inflow - outflow + transferIn - transferOut + adjustment;
+    return { id: b.id, name: b.name, opening, inflow, outflow, transferIn, transferOut, adjustment, closing };
   });
 
   const inflows = new GroupBuilder();
@@ -583,6 +589,8 @@ export function calculateCashFlow(
       continue;
     }
     if (!op.cashboxId || !boxIds.has(op.cashboxId)) continue;
+    // Корректировка остатка — не поступление и не выплата: отдельной строкой, как в УЭС.
+    if (t === CASH_ADJUSTMENT_TYPE) continue;
 
     const doc = opDoc(ctx, op, kop);
     if (op.type === "income") {
@@ -645,6 +653,7 @@ export function calculateCashFlow(
     result: { title: "Разница за период", amount: rub(inflowTotal - outflowTotal) },
     notes: {
       transfersBetween: rub(transfersBetween),
+      adjustments: rub(sum((b) => b.adjustment)),
     },
     cashboxes: perBox.map((b) => ({
       id: b.id,
@@ -654,6 +663,7 @@ export function calculateCashFlow(
       outflow: rub(b.outflow),
       transferIn: rub(b.transferIn),
       transferOut: rub(b.transferOut),
+      adjustment: rub(b.adjustment),
       closing: rub(b.closing),
     })),
   };
@@ -971,7 +981,7 @@ export function calculateBalance(data: FinData, asOf: string) {
     for (const op of data.operations) {
       if (op.date > asOf) continue;
       const d = cashDeltaForBox(op, b.id);
-      kop += d.in - d.out + d.tIn - d.tOut;
+      kop += d.in - d.out + d.tIn - d.tOut + d.adj;
     }
     return { id: b.id, title: b.name, kop };
   });
@@ -1026,6 +1036,7 @@ export function calculateBalance(data: FinData, asOf: string) {
   let loans = 0;
   let ownerContributions = 0;
   let dividends = 0;
+  let cashAdjustments = 0;
   for (const op of data.operations) {
     if (op.date > asOf) continue;
     const t = ctx.opType.get(op.id);
@@ -1035,6 +1046,7 @@ export function calculateBalance(data: FinData, asOf: string) {
     else if (t === "Возврат займа") loans -= kop;
     else if (t === "Взнос собственника") ownerContributions += kop;
     else if (t === "Выплата дивидендов") dividends += kop;
+    else if (t === CASH_ADJUSTMENT_TYPE) cashAdjustments += cashSign(op) * kop;
   }
 
   // Начальные остатки из справочников.
@@ -1054,7 +1066,7 @@ export function calculateBalance(data: FinData, asOf: string) {
 
   const assets = cash + receivablesKop + supplierAdvKop + inventory + wip + property + unallocatedAsset;
   const liabilities = payablesKop + customerAdvKop + loans + unallocatedLiability;
-  const equity = openingEquity + stockAdjustments + ownerContributions - dividends + retained;
+  const equity = openingEquity + stockAdjustments + cashAdjustments + ownerContributions - dividends + retained;
 
   const settleDetails = (arr: Settlement[], sign: 1 | -1) =>
     arr
@@ -1094,6 +1106,7 @@ export function calculateBalance(data: FinData, asOf: string) {
     { key: "equity", title: "КАПИТАЛ", amount: rub(equity), level: 0, kind: "section" },
     line("openingEquity", "Начальные остатки", openingEquity),
     line("stockAdjustments", "Корректировки остатков склада", stockAdjustments),
+    ...(cashAdjustments ? [line("cashAdjustments", "Корректировки остатков касс", cashAdjustments)] : []),
     line("ownerContributions", "Взносы собственника", ownerContributions),
     line("dividends", "Выплаченные дивиденды", -dividends),
     line("retained", "Нераспределённая прибыль", retained),

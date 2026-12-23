@@ -39,7 +39,7 @@ export default function ReceiptsJournalPage() {
     },
   });
 
-  // Поступления без поставщика — это корректировки остатков, у них свой журнал.
+  // Поступления без поставщика — это инвентаризация, у неё свой журнал.
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return receipts
@@ -160,7 +160,7 @@ export default function ReceiptsJournalPage() {
           </table>
         </div>
         <p className="text-[12px] text-[var(--ues-muted)]">
-          Двойной щелчок или Enter — открыть документ. Оприходование излишков без поставщика — в журнале корректировок.
+          Двойной щелчок или Enter — открыть документ. Оприходование излишков без поставщика — в «Инвентаризации».
         </p>
       </div>
     </Layout>

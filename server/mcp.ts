@@ -230,8 +230,8 @@ const TOOLS: Tool[] = [
       if (!list.length) return [];
       const ids = list.map((r) => String(r.id));
       const items = await rows(sql`
-        select i.receipt_id, i.item_type, coalesce(f.name, c.name) as item, c.unit, i.quantity, i.price, i.total
-        from warehouse_receipt_items i left join fabrics f on f.id = i.fabric_id left join components c on c.id = i.component_id
+        select i.receipt_id, i.item_type, coalesce(f.name, c.name) as item, c.unit, i.quantity, i.price, i.total, o.order_number as for_order
+        from warehouse_receipt_items i left join orders o on o.id = i.order_id left join fabrics f on f.id = i.fabric_id left join components c on c.id = i.component_id
         where i.receipt_id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`);
       return list.map(({ id, ...r }) => ({
         ...r,
@@ -260,7 +260,7 @@ const TOOLS: Tool[] = [
         ),
         rec as (
           select coalesce(i.fabric_id, i.component_id) as id, sum(i.quantity) as qty, sum(i.total) as value,
-            (array_agg(i.price order by (i.price > 0) desc, (r.supplier_id is not null) desc, r.date desc, r.created_at desc))[1] as last_price, max(r.date)::text as last_date
+            (array_agg(i.price order by (i.price > 0) desc, (i.order_id is null) desc, (r.supplier_id is not null) desc, r.date desc, r.created_at desc))[1] as last_price, max(r.date)::text as last_date
           from warehouse_receipt_items i join warehouse_receipts r on r.id = i.receipt_id
           where r.user_id = ${u} and r.deleted_at is null group by 1
         ),

@@ -451,20 +451,23 @@ export function OrdersJournal(p: OrdersJournalProps) {
             ["product", "Комплектующие"],
             ["app", "Из приложения"],
           ] as const
-        ).map(([k, label]) => (
-          <button
-            key={k}
-            type="button"
-            className={cn("ues-btn h-8", p.orderTypeFilter === k && "is-active")}
-            onClick={() => {
-              p.onOrderTypeFilterChange(k);
-              setSelectedIds([]);
-            }}
-          >
-            {label}
-            {k === "app" && p.pendingAppCount > 0 && <span className="ues-count-badge">{p.pendingAppCount}</span>}
-          </button>
-        ))}
+        )
+          // Вкладка приложения видна, только если из него пришёл необработанный замер.
+          .filter(([k]) => k !== "app" || isApp || p.pendingAppCount > 0)
+          .map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              className={cn("ues-btn h-8", p.orderTypeFilter === k && "is-active")}
+              onClick={() => {
+                p.onOrderTypeFilterChange(k);
+                setSelectedIds([]);
+              }}
+            >
+              {label}
+              {k === "app" && p.pendingAppCount > 0 && <span className="ues-count-badge">{p.pendingAppCount}</span>}
+            </button>
+          ))}
       </div>
 
       {isApp ? (

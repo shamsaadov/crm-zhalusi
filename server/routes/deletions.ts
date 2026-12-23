@@ -8,15 +8,18 @@
 import { Router, Request, Response, NextFunction } from "express";
 import {
   hardDelete,
+  isCashAdjustment,
   isDeletableKind,
   listMarked,
   markDeleted,
   restoreDeleted,
 } from "../deletions";
 import { logAudit } from "../audit";
+import type { Actor } from "../access";
 
 interface AuthRequest extends Request {
   userId?: string;
+  actor?: Actor;
 }
 type AuthMiddleware = (req: AuthRequest, res: Response, next: NextFunction) => void;
 
@@ -36,6 +39,9 @@ export function createDeletionsRouter(authMiddleware: AuthMiddleware): Router {
     try {
       const { kind, id, action } = req.params;
       if (!isDeletableKind(kind)) return res.status(400).json({ message: "Неизвестный тип объекта" });
+      if (kind === "finance" && req.actor && !req.actor.isOwner && (await isCashAdjustment(id))) {
+        return res.status(403).json({ message: "Корректировку остатка кассы меняет только собственник" });
+      }
       const ok = action === "mark" ? await markDeleted(kind, id, req.userId!) : await restoreDeleted(kind, id, req.userId!);
       if (!ok) return res.status(404).json({ message: "Объект не найден" });
       logAudit({

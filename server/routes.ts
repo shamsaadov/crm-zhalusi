@@ -16,6 +16,7 @@ import {
   fabrics,
   dealers,
   cashboxes,
+  CASH_ADJUSTMENT_TYPE,
   systems,
   components,
   suppliers,
@@ -38,10 +39,11 @@ import { createFinancialReportsRouter } from "./routes/financial-reports";
 import { createDeletionsRouter } from "./routes/deletions";
 import { createWhatsappRouter } from "./routes/whatsapp";
 import { createCoefficientGridsRouter } from "./routes/coefficient-grids";
+import { createCashAdjustmentsRouter } from "./routes/cash-adjustments";
 import { createStaffRouter } from "./routes/staff";
 import { type Actor, actorForShopCode, actorForUser, checkAccess, publicActor, runAsActor, stripCosts } from "./access";
 import { initCoefficientGrids } from "./coefficient-grids";
-import { oldestFirstForPrice } from "./purchase-price";
+import { generalPriceItems, oldestFirstForPrice } from "./purchase-price";
 
 if (!process.env.SESSION_SECRET) {
   throw new Error("SESSION_SECRET environment variable is required");
@@ -916,6 +918,7 @@ export async function registerRoutes(
           componentId?: string | null;
           quantity: string;
           price: string;
+          orderId?: string | null;
         }[] = [];
         for (const receipt of oldestFirstForPrice(receipts)) {
           const items = await storage.getWarehouseReceiptItems(receipt.id);
@@ -925,9 +928,12 @@ export async function registerRoutes(
               componentId: item.componentId,
               quantity: item.quantity?.toString() || "0",
               price: item.price?.toString() || "0",
+              orderId: item.orderId,
             }))
           );
         }
+        // Купленное под заказ цену остальным не меняет.
+        const priced = new Set(generalPriceItems(receiptItems));
 
         // Calculate fabric stock
         const fabricStock: Record<
@@ -940,7 +946,7 @@ export async function registerRoutes(
             fabricStock[fabricId] = { quantity: 0, lastPrice: 0 };
           }
           fabricStock[fabricId].quantity += parseFloat(item.quantity);
-          fabricStock[fabricId].lastPrice = parseFloat(item.price) || fabricStock[fabricId].lastPrice;
+          if (priced.has(item)) fabricStock[fabricId].lastPrice = parseFloat(item.price) || fabricStock[fabricId].lastPrice;
         }
         // Subtract writeoffs
         for (const wo of writeoffs.filter((w) => w.fabricId)) {
@@ -960,7 +966,7 @@ export async function registerRoutes(
             componentStock[componentId] = { quantity: 0, lastPrice: 0 };
           }
           componentStock[componentId].quantity += parseFloat(item.quantity);
-          componentStock[componentId].lastPrice = parseFloat(item.price) || componentStock[componentId].lastPrice;
+          if (priced.has(item)) componentStock[componentId].lastPrice = parseFloat(item.price) || componentStock[componentId].lastPrice;
         }
         // Subtract writeoffs
         for (const wo of writeoffs.filter((w) => w.componentId)) {
@@ -1451,8 +1457,8 @@ export async function registerRoutes(
     }
 
     if (userFinOps.length) {
-      const totalIncome = userFinOps.filter(f => f.type === "income").reduce((s, f) => s + Number(f.amount), 0);
-      const totalExpense = userFinOps.filter(f => f.type === "expense").reduce((s, f) => s + Number(f.amount), 0);
+      const totalIncome = userFinOps.filter(f => f.type === "income" && f.operationType !== CASH_ADJUSTMENT_TYPE).reduce((s, f) => s + Number(f.amount), 0);
+      const totalExpense = userFinOps.filter(f => f.type === "expense" && f.operationType !== CASH_ADJUSTMENT_TYPE).reduce((s, f) => s + Number(f.amount), 0);
       lines.push(`\n## Финансы (операций: ${userFinOps.length}):`);
       lines.push(`- Общий приход: ${totalIncome.toFixed(0)}`);
       lines.push(`- Общий расход: ${totalExpense.toFixed(0)}`);
@@ -1832,7 +1838,7 @@ ${dbContext}`,
           const itemsArrays = await Promise.all(
             receipts.map((r) => storage.getWarehouseReceiptItems(r.id))
           );
-          const allItems = itemsArrays.flat();
+          const allItems = generalPriceItems(itemsArrays.flat());
 
           const fabricAgg: Record<string, { totalValue: number; totalReceived: number }> = {};
           const compAgg: Record<string, { totalValue: number; totalReceived: number }> = {};
@@ -2125,6 +2131,9 @@ ${dbContext}`,
 
   // Уведомления дилерам в WhatsApp через Wappi (как в УЭС)
   app.use("/api", createWhatsappRouter(authMiddleware));
+
+  // Корректировка остатков касс (как «Корректировка остатка денег» в УЭС)
+  app.use("/api", createCashAdjustmentsRouter(authMiddleware));
 
   // Сотрудники, должности и табло цеха (как роли в УЭС)
   app.use("/api", createStaffRouter(authMiddleware));

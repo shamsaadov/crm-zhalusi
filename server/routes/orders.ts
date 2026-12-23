@@ -1,7 +1,7 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { storage } from "../storage";
 import { db } from "../db";
-import { installmentPlans as installmentPlansTable, orderSashes as orderSashesTable, orders as ordersTable } from "@shared/schema";
+import { CASH_ADJUSTMENT_TYPE, installmentPlans as installmentPlansTable, orderSashes as orderSashesTable, orders as ordersTable } from "@shared/schema";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { logAudit } from "../audit";
 import { calculateOrderPayments } from "../reports/financial";
@@ -10,7 +10,7 @@ import { notify, notifyDealer } from "../notifications";
 import { statusEvent } from "../whatsapp";
 import { can, currentActor, type Actor } from "../access";
 import { componentQty, fabricQtyM2 } from "@shared/materials";
-import { oldestFirstForPrice } from "../purchase-price";
+import { oldestFirstForPrice, orderWriteoffPricing } from "../purchase-price";
 
 interface AuthRequest extends Request {
   userId?: string;
@@ -897,40 +897,29 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
       storage.getWarehouseReceipts(userId),
     ]);
 
-    // Цена списания: последняя цена закупки, иначе средняя, иначе ручная цена ткани.
-    const prices: Record<string, { last: number; value: number; qty: number }> = {};
-    for (const receipt of oldestFirstForPrice(receipts)) {
-      const items = await storage.getWarehouseReceiptItems(receipt.id);
-      for (const item of items) {
-        const id = item.fabricId || item.componentId;
-        if (!id) continue;
-        const qty = parseFloat(item.quantity?.toString() || "0");
-        const price = parseFloat(item.price?.toString() || "0");
-        const p = (prices[id] ||= { last: 0, value: 0, qty: 0 });
-        if (price > 0) p.last = price;
-        p.value += qty * price;
-        p.qty += qty;
-      }
-    }
-    const priceOf = (id: string, manual = 0) => {
-      const p = prices[id];
-      return p?.last || (p && p.qty > 0 ? p.value / p.qty : 0) || manual || 0;
-    };
+    // Сначала — купленное под этот заказ по своей цене, остальное — по последней закупке.
+    const receiptItems = await Promise.all(
+      oldestFirstForPrice(receipts).map((r) => storage.getWarehouseReceiptItems(r.id))
+    );
+    const priceParts = orderWriteoffPricing(receiptItems.flat(), orderId);
 
     const today = new Date().toISOString().split("T")[0];
-    const comment = shortage ? "Проведено при нехватке на складе (уход в минус)" : null;
-    const write = (itemType: "fabric" | "component", id: string, qty: number, price: number) =>
-      storage.createWarehouseWriteoff({
-        orderId,
-        itemType,
-        ...(itemType === "fabric" ? { fabricId: id } : { componentId: id }),
-        quantity: qty.toFixed(4),
-        price: price.toFixed(2),
-        total: (qty * price).toFixed(2),
-        date: today,
-        comment,
-        userId,
-      });
+    const shortageNote = "Проведено при нехватке на складе (уход в минус)";
+    const write = async (itemType: "fabric" | "component", id: string, qty: number, manual = 0) => {
+      for (const part of priceParts(id, qty, manual)) {
+        await storage.createWarehouseWriteoff({
+          orderId,
+          itemType,
+          ...(itemType === "fabric" ? { fabricId: id } : { componentId: id }),
+          quantity: part.quantity.toFixed(4),
+          price: part.price.toFixed(2),
+          total: (part.quantity * part.price).toFixed(2),
+          date: today,
+          comment: part.own ? "Куплено под этот заказ" : shortage ? shortageNote : null,
+          userId,
+        });
+      }
+    };
 
     for (const sash of sashes) {
       const width = parseFloat(sash.width?.toString() || "0");
@@ -941,7 +930,7 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
         const fabric = allFabrics.find((f) => f.id === sash.fabricId);
         if (fabric) {
           const manual = parseFloat(fabric.price?.toString() || "0") || 0;
-          await write("fabric", fabric.id, fabricQtyM2(width, height, fabric.fabricType, system), priceOf(fabric.id, manual));
+          await write("fabric", fabric.id, fabricQtyM2(width, height, fabric.fabricType, system), manual);
         }
       }
 
@@ -949,14 +938,14 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
         for (const sc of await storage.getSystemComponents(system.id)) {
           const component = allComponents.find((c) => c.id === sc.componentId);
           if (!component) continue;
-          await write("component", sc.componentId, componentQty(width, height, component.unit, sc), priceOf(sc.componentId));
+          await write("component", sc.componentId, componentQty(width, height, component.unit, sc));
         }
       }
 
       // Заказ товара: строка — сама комплектующая в указанном количестве
       if (sash.componentId && !sash.systemId) {
         const component = allComponents.find((c) => c.id === sash.componentId);
-        if (component) await write("component", component.id, productQty(sash), priceOf(component.id));
+        if (component) await write("component", component.id, productQty(sash));
       }
     }
   }
@@ -1862,6 +1851,7 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
         select id, to_char(date, 'YYYY-MM-DD') as date, amount, is_draft as "isDraft", deleted_at as "deletedAt", comment
         from finance_operations
         where user_id = ${req.userId!} and type = 'income'
+          and operation_type is distinct from ${CASH_ADJUSTMENT_TYPE}
           and comment ilike ${"%№%" + order.orderNumber + "%"}
         order by date, id
       `);
@@ -1879,9 +1869,25 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
           to_char(min(production_sent_at), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "sentAt", to_char(max(production_ready_at), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "readyAt"
         from order_sashes where order_id = ${order.id} and ${PRODUCTION_SASH}
       `);
+      // Купленное под этот заказ (строки «Под заказ» в поступлениях).
+      const bought = await db.execute(sql`
+        select r.id as "receiptId", to_char(r.date, 'YYYY-MM-DD') as date, sp.name as supplier,
+          i.item_type as "itemType", coalesce(i.fabric_id, i.component_id) as "itemId",
+          coalesce(f.name, c.name) as name, i.quantity, i.price, i.total
+        from warehouse_receipt_items i
+          join warehouse_receipts r on r.id = i.receipt_id
+          left join suppliers sp on sp.id = r.supplier_id
+          left join fabrics f on f.id = i.fabric_id
+          left join components c on c.id = i.component_id
+        where i.order_id = ${order.id} and r.user_id = ${req.userId!} and r.deleted_at is null
+        order by r.date, r.created_at
+      `);
+      const seesCosts = currentActor()?.rights.costs !== false;
+      const purchases = (bought.rows as any[]).map((b) => (seesCosts ? b : { ...b, price: null, total: null }));
       const w = writeoffs.rows[0] as any;
       res.json({
         payments: paymentsExact,
+        purchases,
         writeoff: Number(w?.lines) > 0 ? w : null,
         production: prod.rows[0],
         shippedAt: order.shippedAt,

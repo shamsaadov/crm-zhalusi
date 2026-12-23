@@ -127,6 +127,13 @@
       "when": 1797300000000,
       "tag": "0024_order_sash_quantity",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797400000000,
+      "tag": "0025_receipt_item_order",
+      "breakpoints": true
     }
   ]
 }
