@@ -23,6 +23,7 @@ import { fmtDate, fmtMoney, todayKey } from "@/components/ues/report-kit";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { currentFullPath, useWorkspaceTabs } from "@/lib/workspace-tabs";
+import { useUnsavedGuard } from "@/lib/unsaved-guard";
 import { cn } from "@/lib/utils";
 import type { Component, Fabric, Supplier, WarehouseReceipt } from "@shared/schema";
 import { fabricWidthMeters, fmtQty } from "./common";
@@ -75,7 +76,13 @@ const round = (n: number, d: number) => Math.round(n * 10 ** d) / 10 ** d;
 const escapeHtml = (v: string) =>
   v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
+/** Каждому поступлению — своя форма: новое всегда открывается пустым. */
 export default function ReceiptDocumentPage() {
+  const { id } = useParams<{ id?: string }>();
+  return <ReceiptDocument key={id ?? "new"} />;
+}
+
+function ReceiptDocument() {
   const { id } = useParams<{ id?: string }>();
   const isNew = !id || id === "new";
   const [, navigate] = useLocation();
@@ -95,6 +102,8 @@ export default function ReceiptDocumentPage() {
   const [comment, setComment] = useState("");
   const [lines, setLines] = useState<Line[]>([newLine()]);
   const [dirty, setDirty] = useState(false);
+  const releaseGuard = useUnsavedGuard(dirty);
+  const [here] = useState(currentFullPath);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [active, setActive] = useState<string | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
@@ -221,14 +230,15 @@ export default function ReceiptDocumentPage() {
     onSuccess: ({ saved, andClose }) => {
       invalidate();
       setDirty(false);
+      releaseGuard();
       toast({ title: "Поступление проведено" });
-      const here = currentFullPath();
+      const onScreen = currentFullPath() === here; // пока сохраняли, могли уйти на другую вкладку
       if (andClose) {
         close(here, { silent: true });
-        navigate("/warehouse");
+        if (onScreen) navigate("/warehouse");
       } else if (isNew) {
         close(here, { silent: true });
-        navigate(`/warehouse/receipt/${saved.id}`);
+        if (onScreen) navigate(`/warehouse/receipt/${saved.id}`);
       }
     },
     onError: (e: Error) => toast({ title: "Не удалось провести", description: e.message, variant: "destructive" }),
@@ -283,13 +293,6 @@ export default function ReceiptDocumentPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
-
-  useEffect(() => {
-    if (!dirty) return;
-    const h = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", h);
-    return () => window.removeEventListener("beforeunload", h);
-  }, [dirty]);
 
   if (!isNew && error) {
     return (

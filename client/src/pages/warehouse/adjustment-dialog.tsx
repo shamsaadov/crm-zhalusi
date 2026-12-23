@@ -6,7 +6,7 @@ import { Loader2 } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { fmtMoney } from "@/components/ues/report-kit";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { ApiError, apiRequest, queryClient } from "@/lib/queryClient";
 import { fmtQty } from "./common";
 
 export interface AdjustTarget {
@@ -26,9 +26,12 @@ export function AdjustmentDialog({ target, onClose }: { target: AdjustTarget | n
   const [price, setPrice] = useState("");
   const [comment, setComment] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Учётный остаток, от которого считаем разницу; обновляется, если сервер ответил, что он изменился.
+  const [current, setCurrent] = useState(0);
 
   useEffect(() => {
     if (!target) return;
+    setCurrent(target.quantity);
     setQty(String(Math.round(target.quantity * 1000) / 1000));
     setPrice(target.price ? target.price.toFixed(2) : "");
     setComment("");
@@ -41,7 +44,7 @@ export function AdjustmentDialog({ target, onClose }: { target: AdjustTarget | n
         itemType: target!.itemType,
         itemId: target!.itemId,
         newQuantity: num(qty),
-        currentQuantity: target!.quantity,
+        currentQuantity: current,
         price: num(price),
         comment: comment || undefined,
       }),
@@ -52,10 +55,17 @@ export function AdjustmentDialog({ target, onClose }: { target: AdjustTarget | n
       toast({ title: "Остаток скорректирован" });
       onClose();
     },
-    onError: (e: Error) => setError(e.message),
+    onError: (e: Error) => {
+      const data = e instanceof ApiError ? e.data : null;
+      if (data?.stockChanged) {
+        setCurrent(data.currentQuantity);
+        queryClient.invalidateQueries({ queryKey: ["/api/stock"] });
+      }
+      setError(e.message);
+    },
   });
 
-  const diff = target && Number.isFinite(num(qty)) ? num(qty) - target.quantity : 0;
+  const diff = target && Number.isFinite(num(qty)) ? num(qty) - current : 0;
 
   const submit = () => {
     if (!Number.isFinite(num(qty)) || num(qty) < 0) return setError("Укажите фактический остаток");
@@ -75,7 +85,7 @@ export function AdjustmentDialog({ target, onClose }: { target: AdjustTarget | n
             <div className="rounded-[10px] bg-[var(--ues-surface-soft)] px-3 py-2">
               <div className="font-semibold">{target.name}</div>
               <div className="text-[var(--ues-muted)]">
-                Учётный остаток: {fmtQty(target.quantity)} {target.unit}
+                Учётный остаток: {fmtQty(current)} {target.unit}
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">

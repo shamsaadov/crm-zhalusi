@@ -270,6 +270,7 @@ export default function FinancePage() {
       apiRequest("POST", "/api/finance", data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/finance"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/orders"] });
       queryClient.invalidateQueries({ queryKey: ["/api/cashboxes"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dealers"] });
       queryClient.invalidateQueries({ queryKey: ["/api/suppliers"] });
@@ -293,6 +294,7 @@ export default function FinancePage() {
       apiRequest("PATCH", `/api/finance/${id}`, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/finance"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/orders"] });
       queryClient.invalidateQueries({ queryKey: ["/api/cashboxes"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dealers"] });
       queryClient.invalidateQueries({ queryKey: ["/api/suppliers"] });
@@ -316,6 +318,7 @@ export default function FinancePage() {
     mutationFn: (id: string) => apiRequest("DELETE", `/api/finance/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/finance"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/orders"] });
       queryClient.invalidateQueries({ queryKey: ["/api/cashboxes"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dealers"] });
       queryClient.invalidateQueries({ queryKey: ["/api/suppliers"] });
@@ -341,6 +344,7 @@ export default function FinancePage() {
       apiRequest("DELETE", `/api/finance/${id}/hard`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/finance"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/orders"] });
       queryClient.invalidateQueries({ queryKey: ["/api/cashboxes"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dealers"] });
       queryClient.invalidateQueries({ queryKey: ["/api/suppliers"] });
@@ -363,6 +367,7 @@ export default function FinancePage() {
       apiRequest("POST", `/api/finance/${id}/restore`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/finance"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/orders"] });
       queryClient.invalidateQueries({ queryKey: ["/api/cashboxes"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dealers"] });
       queryClient.invalidateQueries({ queryKey: ["/api/suppliers"] });

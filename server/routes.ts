@@ -41,6 +41,7 @@ import { createCoefficientGridsRouter } from "./routes/coefficient-grids";
 import { createStaffRouter } from "./routes/staff";
 import { type Actor, actorForShopCode, actorForUser, checkAccess, publicActor, runAsActor, stripCosts } from "./access";
 import { initCoefficientGrids } from "./coefficient-grids";
+import { oldestFirstForPrice } from "./purchase-price";
 
 if (!process.env.SESSION_SECRET) {
   throw new Error("SESSION_SECRET environment variable is required");
@@ -916,7 +917,7 @@ export async function registerRoutes(
           quantity: string;
           price: string;
         }[] = [];
-        for (const receipt of receipts) {
+        for (const receipt of oldestFirstForPrice(receipts)) {
           const items = await storage.getWarehouseReceiptItems(receipt.id);
           receiptItems.push(
             ...items.map((item) => ({
@@ -939,15 +940,13 @@ export async function registerRoutes(
             fabricStock[fabricId] = { quantity: 0, lastPrice: 0 };
           }
           fabricStock[fabricId].quantity += parseFloat(item.quantity);
-          fabricStock[fabricId].lastPrice = parseFloat(item.price);
+          fabricStock[fabricId].lastPrice = parseFloat(item.price) || fabricStock[fabricId].lastPrice;
         }
         // Subtract writeoffs
         for (const wo of writeoffs.filter((w) => w.fabricId)) {
-          if (fabricStock[wo.fabricId!]) {
-            fabricStock[wo.fabricId!].quantity -= parseFloat(
-              wo.quantity?.toString() || "0"
-            );
-          }
+          (fabricStock[wo.fabricId!] ||= { quantity: 0, lastPrice: 0 }).quantity -= parseFloat(
+            wo.quantity?.toString() || "0"
+          );
         }
 
         // Calculate component stock
@@ -961,15 +960,13 @@ export async function registerRoutes(
             componentStock[componentId] = { quantity: 0, lastPrice: 0 };
           }
           componentStock[componentId].quantity += parseFloat(item.quantity);
-          componentStock[componentId].lastPrice = parseFloat(item.price);
+          componentStock[componentId].lastPrice = parseFloat(item.price) || componentStock[componentId].lastPrice;
         }
         // Subtract writeoffs
         for (const wo of writeoffs.filter((w) => w.componentId)) {
-          if (componentStock[wo.componentId!]) {
-            componentStock[wo.componentId!].quantity -= parseFloat(
-              wo.quantity?.toString() || "0"
-            );
-          }
+          (componentStock[wo.componentId!] ||= { quantity: 0, lastPrice: 0 }).quantity -= parseFloat(
+            wo.quantity?.toString() || "0"
+          );
         }
 
         // Find low stock items (below minimum threshold of 5 for fabrics, 10 for components)

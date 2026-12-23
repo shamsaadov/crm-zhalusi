@@ -10,6 +10,7 @@ import { notify, notifyDealer } from "../notifications";
 import { statusEvent } from "../whatsapp";
 import { can, currentActor, type Actor } from "../access";
 import { componentQty, fabricQtyM2 } from "@shared/materials";
+import { oldestFirstForPrice } from "../purchase-price";
 
 interface AuthRequest extends Request {
   userId?: string;
@@ -26,6 +27,15 @@ type AuthMiddleware = (
 export function isProductionSash(s: { componentId?: string | null; systemId?: string | null }) {
   return !(s.componentId && !s.systemId);
 }
+
+/** Количество в строке заказа товара (может быть дробным — метры). Не указано — 1. */
+export function productQty(s: { quantity?: string | number | null }): number {
+  const n = parseFloat(s.quantity?.toString() ?? "");
+  return Number.isFinite(n) && n > 0 ? n : 1;
+}
+
+/** Заказ выпущен: материалы по нему должны быть списаны. */
+const isReleased = (status: string | null | undefined) => status === "Готов" || status === "Отгружен";
 
 /** Для значка «Производство» в журнале: передано / готово из N изделий. */
 function productionCounts(sashes: { componentId?: string | null; systemId?: string | null; productionStatus?: string | null }[]) {
@@ -51,8 +61,7 @@ async function syncSashProduction(orderId: string, from: string, to: string) {
   } else if (to === "Готов" || to === "Отгружен") {
     await db.execute(sql`update order_sashes set production_status = 'ready', production_sent_at = coalesce(production_sent_at, timezone('utc', now())), production_ready_at = coalesce(production_ready_at, timezone('utc', now())) where order_id = ${orderId} and coalesce(production_status, '') <> 'ready' and ${PRODUCTION_SASH}`);
   }
-  const wasReleased = from === "Готов" || from === "Отгружен";
-  if (wasReleased && (to === "Новый" || to === "В производстве")) {
+  if (isReleased(from) && (to === "Новый" || to === "В производстве")) {
     await storage.deleteWarehouseWriteoffsByOrderId(orderId);
   }
 }
@@ -81,6 +90,7 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
     category?: string;
     fabricName?: string;
     componentId?: string;
+    quantity?: string;
   }) => ({
     width: sash.width,
     height: sash.height,
@@ -99,6 +109,8 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
     category: sash.category || null,
     fabricName: sash.fabricName || null,
     componentId: sash.componentId || null,
+    // Количество храним только у строк товара; створки пишутся по одной в строке.
+    quantity: sash.componentId && !sash.systemId ? productQty(sash).toString() : null,
   });
 
   // Helper function to calculate current stock levels
@@ -230,7 +242,7 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
       // Заказ товара: строка — сама комплектующая
       if (sash.componentId && !sash.systemId) {
         const component = allComponents.find((c) => c.id === sash.componentId);
-        if (component) addNeed(requiredComponents, component.id, component.name, quantity);
+        if (component) addNeed(requiredComponents, component.id, component.name, productQty(sash));
       }
     }
 
@@ -254,33 +266,6 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
       if (available < qty) {
         errors.push(
           `Недостаточно комплектующих "${name}": требуется ${qty.toFixed(
-            2
-          )}, доступно ${available.toFixed(2)}`
-        );
-      }
-    }
-
-    return { valid: errors.length === 0, errors };
-  }
-
-  // Helper function to validate stock for product order
-  async function validateProductOrderStock(
-    userId: string,
-    components: { componentId: string; quantity: string }[]
-  ): Promise<{ valid: boolean; errors: string[] }> {
-    const errors: string[] = [];
-    const { componentStock } = await getStockLevels(userId);
-    const allComponents = await storage.getComponents(userId);
-
-    for (const item of components) {
-      const component = allComponents.find((c) => c.id === item.componentId);
-      const requiredQty = parseFloat(item.quantity || "1");
-      const available = componentStock[item.componentId] || 0;
-
-      if (available < requiredQty) {
-        const name = component?.name || "Неизвестная комплектующая";
-        errors.push(
-          `Недостаточно "${name}": требуется ${requiredQty.toFixed(
             2
           )}, доступно ${available.toFixed(2)}`
         );
@@ -532,14 +517,11 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
           req.body;
 
         // Проверка остатков при создании заказа (только если статус НЕ "Новый" и НЕ "В производстве")
-        const createStatus = orderData.status || "Новый";
-        if (
-          createStatus !== "Новый" &&
-          createStatus !== "В производстве" &&
-          sashes && Array.isArray(sashes) && sashes.length > 0 && !skipStockValidation
-        ) {
+        let shortage = false;
+        if (isReleased(orderData.status) && Array.isArray(sashes) && sashes.length > 0) {
           const validation = await validateSashOrderStock(req.userId!, sashes);
-          if (!validation.valid) {
+          shortage = !validation.valid;
+          if (shortage && !skipStockValidation) {
             return res.status(400).json({
               message: "Недостаточно материалов на складе",
               errors: validation.errors,
@@ -564,6 +546,7 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
               orderId: order.id,
             });
           }
+          await releaseNewOrder(req.userId!, order, shortage);
         }
 
         // Create finance income operation if order is paid
@@ -630,14 +613,11 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
         } = req.body;
 
         // Проверка остатков при создании заказа товара (только если статус НЕ "Новый" и НЕ "В производстве")
-        const productStatus = orderData.status || "Новый";
-        if (
-          productStatus !== "Новый" &&
-          productStatus !== "В производстве" &&
-          components && Array.isArray(components) && components.length > 0 && !skipStockValidation
-        ) {
-          const validation = await validateProductOrderStock(req.userId!, components);
-          if (!validation.valid) {
+        let shortage = false;
+        if (isReleased(orderData.status) && Array.isArray(components) && components.length > 0) {
+          const validation = await validateSashOrderStock(req.userId!, components);
+          shortage = !validation.valid;
+          if (shortage && !skipStockValidation) {
             return res.status(400).json({
               message: "Недостаточно товара на складе",
               errors: validation.errors,
@@ -678,10 +658,12 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
             await storage.createOrderSash({
               orderId: order.id,
               componentId: comp.componentId,
+              quantity: productQty(comp).toString(),
               width: "0",
               height: "0",
             });
           }
+          await releaseNewOrder(req.userId!, order, shortage);
         }
 
         if (
@@ -736,12 +718,12 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
           return res.status(404).json({ message: "Заказ не найден" });
         }
 
-        // Проверка остатков при редактировании заказа (только если статус НЕ "Новый" и НЕ "В производстве")
-        const editStatus = orderData.status || existingOrder?.status || "Новый";
+        // Запись заказа склад не трогает. У готового заказа материалы уже списаны, а новая
+        // строка пройдёт через производство и проверится там — повторно не проверяем.
         if (
-          editStatus !== "Новый" &&
-          editStatus !== "В производстве" &&
-          sashes && Array.isArray(sashes) && sashes.length > 0 && !skipStockValidation
+          isReleased(orderData.status) &&
+          !isReleased(existingOrder.status) &&
+          Array.isArray(sashes) && sashes.length > 0 && !skipStockValidation
         ) {
           const validation = await validateSashOrderStock(req.userId!, sashes);
           if (!validation.valid) {
@@ -780,6 +762,7 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
                     productionSentAt: prev.productionSentAt,
                     productionReadyAt: prev.productionReadyAt,
                     productionReadyBy: prev.productionReadyBy,
+                    ...(prev.componentId && sash.quantity == null ? { quantity: prev.quantity } : {}),
                     ...(hideCosts && !(parseFloat(sash.sashCost) > 0) ? { sashCost: prev.sashCost } : {}),
                   }
                 : {}),
@@ -916,7 +899,7 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
 
     // Цена списания: последняя цена закупки, иначе средняя, иначе ручная цена ткани.
     const prices: Record<string, { last: number; value: number; qty: number }> = {};
-    for (const receipt of receipts) {
+    for (const receipt of oldestFirstForPrice(receipts)) {
       const items = await storage.getWarehouseReceiptItems(receipt.id);
       for (const item of items) {
         const id = item.fabricId || item.componentId;
@@ -924,7 +907,7 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
         const qty = parseFloat(item.quantity?.toString() || "0");
         const price = parseFloat(item.price?.toString() || "0");
         const p = (prices[id] ||= { last: 0, value: 0, qty: 0 });
-        p.last = price;
+        if (price > 0) p.last = price;
         p.value += qty * price;
         p.qty += qty;
       }
@@ -970,12 +953,26 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
         }
       }
 
-      // Заказ товара: строка — сама комплектующая, 1 шт.
+      // Заказ товара: строка — сама комплектующая в указанном количестве
       if (sash.componentId && !sash.systemId) {
         const component = allComponents.find((c) => c.id === sash.componentId);
-        if (component) await write("component", component.id, 1, priceOf(component.id));
+        if (component) await write("component", component.id, productQty(sash), priceOf(component.id));
       }
     }
+  }
+
+  /**
+   * Заказ завели сразу готовым или отгруженным (прошедшая продажа): смены статуса
+   * не будет, поэтому материалы списываем здесь.
+   */
+  async function releaseNewOrder(
+    userId: string,
+    order: { id: string; status?: string | null },
+    shortage: boolean
+  ) {
+    if (!isReleased(order.status)) return;
+    await writeOffOrderMaterials(userId, order.id, await storage.getOrderSashes(order.id), shortage);
+    await syncSashProduction(order.id, "Новый", order.status!);
   }
 
   async function applyOrderStatus(
@@ -996,9 +993,12 @@ export function createOrdersRouter(authMiddleware: AuthMiddleware): Router {
     if (status === "Отгружен") {
       const prod = (await storage.getOrderSashes(orderId)).filter(isProductionSash);
       const ready = prod.filter((s) => s.productionStatus === "ready").length;
-      if (ready < prod.length && oldStatus !== "Готов") {
+      // Строка, добавленная в уже готовый заказ, ещё не сделана и её материалы не списаны.
+      if (ready < prod.length) {
         return reply(400, {
-          message: `Нельзя отгрузить: производство не завершено (готово ${ready} из ${prod.length}).`,
+          message:
+            `Нельзя отгрузить: производство не завершено (готово ${ready} из ${prod.length}).` +
+            (oldStatus === "Готов" ? " В готовый заказ добавили изделия — передайте их в производство." : ""),
           productionError: true,
         });
       }

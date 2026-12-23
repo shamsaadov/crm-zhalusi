@@ -260,7 +260,7 @@ const TOOLS: Tool[] = [
         ),
         rec as (
           select coalesce(i.fabric_id, i.component_id) as id, sum(i.quantity) as qty, sum(i.total) as value,
-            (array_agg(i.price order by r.date desc, r.created_at desc))[1] as last_price, max(r.date)::text as last_date
+            (array_agg(i.price order by (i.price > 0) desc, (r.supplier_id is not null) desc, r.date desc, r.created_at desc))[1] as last_price, max(r.date)::text as last_date
           from warehouse_receipt_items i join warehouse_receipts r on r.id = i.receipt_id
           where r.user_id = ${u} and r.deleted_at is null group by 1
         ),

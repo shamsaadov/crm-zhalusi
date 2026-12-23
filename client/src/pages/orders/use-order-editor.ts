@@ -78,56 +78,109 @@ export function useOrderEditor({ dealers, systems, fabrics, fabricStock, compone
   });
   const fieldArray = useFieldArray({ control: form.control, name: "sashes" });
 
-  const stopCalculating = (index: number) =>
-    setCalculatingSashes((prev) => {
-      const next = new Set(prev);
-      next.delete(index);
-      return next;
-    });
+  // Расчёт идёт с задержкой, поэтому берёт последние справочники и режим суммы, а не те,
+  // что были при вводе. Обновление справочника не должно обрывать начатый расчёт.
+  const latest = useRef({ systems, fabrics, isManualSalePrice });
+  latest.current = { systems, fabrics, isManualSalePrice };
 
-  /** Коэффициент из файла и цена створки = коэффициент × множитель системы. */
+  const markCalculating = useCallback(
+    (index: number, on: boolean) =>
+      setCalculatingSashes((prev) => {
+        if (prev.has(index) === on) return prev;
+        const next = new Set(prev);
+        if (on) next.add(index);
+        else next.delete(index);
+        return next;
+      }),
+    []
+  );
+
+  /** Сумма заказа по строкам; введённую вручную не трогаем. */
+  const syncTotal = useCallback(() => {
+    if (latest.current.isManualSalePrice) return;
+    const total = sumPrices(form.getValues("sashes"));
+    if (total > 0) form.setValue("salePrice", total.toFixed(2), { shouldValidate: false, shouldDirty: true });
+  }, [form]);
+
+  /**
+   * Коэффициент из файла и цена створки = коэффициент × множитель системы.
+   * Пока цена считается, в самой строке стоит isCalculating: метка переезжает вместе
+   * со строкой при копировании и удалении соседних, и записать такой заказ нельзя.
+   */
   const requestCoefficient = useCallback(
     (index: number, opts: { updatePrice: boolean; debounce: number }) => {
       const sash = form.getValues(`sashes.${index}`);
       if (!sash) return;
+      const setPricing = (on: boolean) => {
+        markCalculating(index, on);
+        if (opts.updatePrice) form.setValue(`sashes.${index}.isCalculating`, on, { shouldValidate: false });
+      };
+      const setPrice = (coefficient: string, price: string) => {
+        form.setValue(`sashes.${index}.coefficient`, coefficient, { shouldValidate: false });
+        if (!opts.updatePrice) return;
+        form.setValue(`sashes.${index}.sashPrice`, price, { shouldValidate: false, shouldDirty: true });
+        syncTotal();
+      };
       const width = parseFloat(sash.width || "0");
       const height = parseFloat(sash.height || "0");
-      if (!(width > 0 && height > 0 && sash.systemId && sash.fabricId)) return;
+      const { systems, fabrics } = latest.current;
       const system = systems.find((s) => s.id === sash.systemId);
       const fabric = fabrics.find((f) => f.id === sash.fabricId);
-      if (!system?.systemKey || !fabric?.category) return;
+      const complete = width > 0 && height > 0 && !!sash.systemId && !!sash.fabricId;
+      if (!complete || !system?.systemKey || !fabric?.category) {
+        // Считать не по чему: прежний расчёт этой строки уже не относится к ней.
+        coefficientCalculator.cleanupSash(`sash-${index}`);
+        setPricing(false);
+        // Цена от прежней системы или ткани не должна остаться — без цены заказ не проведётся.
+        if (complete && opts.updatePrice) setPrice("", "0");
+        return;
+      }
 
-      setCalculatingSashes((prev) => new Set(prev).add(index));
+      /** Ответ пришёл для той же строки, с которой ушёл запрос. */
+      const same = () => {
+        const now = form.getValues("sashes")[index];
+        return (
+          !!now &&
+          parseFloat(now.width || "0") === width &&
+          parseFloat(now.height || "0") === height &&
+          now.systemId === sash.systemId &&
+          now.fabricId === sash.fabricId
+        );
+      };
+      setPricing(true);
       coefficientCalculator.calculate(
         { systemKey: system.systemKey, category: fabric.category, width: width / 100, height: height / 100 },
         (data) => {
-          if (!form.getValues("sashes")[index]) return;
-          form.setValue(`sashes.${index}.coefficient`, data.coefficient.toFixed(2), { shouldValidate: false });
-          if (opts.updatePrice) {
-            const multiplier = parseFloat(system.multiplier?.value?.toString() || "1") || 1;
-            form.setValue(`sashes.${index}.sashPrice`, (data.coefficient * multiplier).toFixed(2), {
-              shouldValidate: false,
-              shouldDirty: true,
-            });
-            const total = sumPrices(form.getValues("sashes"));
-            if (total > 0) form.setValue("salePrice", total.toFixed(2), { shouldValidate: false, shouldDirty: true });
-          }
-          stopCalculating(index);
+          if (!same()) return;
+          const multiplier = parseFloat(system.multiplier?.value?.toString() || "1") || 1;
+          setPrice(data.coefficient.toFixed(2), (data.coefficient * multiplier).toFixed(2));
+          setPricing(false);
         },
         () => {
-          if (!form.getValues("sashes")[index]) return;
-          stopCalculating(index);
-          if (opts.updatePrice) {
-            form.setValue(`sashes.${index}.sashPrice`, "0", { shouldValidate: false });
-            form.setValue(`sashes.${index}.coefficient`, "", { shouldValidate: false });
-          }
+          if (!same()) return;
+          if (opts.updatePrice) setPrice("", "0");
+          setPricing(false);
         },
         opts.debounce,
         `sash-${index}`
       );
     },
-    [form, systems, fabrics, coefficientCalculator]
+    [form, coefficientCalculator, markCalculating, syncTotal]
   );
+
+  /** Строки сдвинулись (копия, удаление): номера у расчётов уже не те — начинаем их заново. */
+  const restartPricing = useCallback(() => {
+    coefficientCalculator.cleanup();
+    setCalculatingSashes(new Set());
+    form.getValues("sashes").forEach((s, i) => {
+      if (s.isCalculating) requestCoefficient(i, { updatePrice: true, debounce: 0 });
+    });
+  }, [form, coefficientCalculator, requestCoefficient]);
+
+  const stopPricing = useCallback(() => {
+    coefficientCalculator.cleanup();
+    setCalculatingSashes(new Set());
+  }, [coefficientCalculator]);
 
   // Размеры / система / ткань изменил пользователь → новый коэффициент и цена створки.
   // reset() при загрузке заказа тоже шлёт имена полей, но без type — цены не трогаем.
@@ -153,6 +206,7 @@ export function useOrderEditor({ dealers, systems, fabrics, fabricStock, compone
       if (name === "sashes") {
         if (sashes.length === lineCount.current) return;
         lineCount.current = sashes.length;
+        restartPricing();
       }
       const { totalCost, sashDetails } = calculateCostPrice(sashes, (i) => sashes[i], fabricStock, componentStock, systems);
       setCostDetails({ totalCost, sashDetails });
@@ -168,7 +222,7 @@ export function useOrderEditor({ dealers, systems, fabrics, fabricStock, compone
       }
     });
     return () => sub.unsubscribe();
-  }, [form, fabricStock, componentStock, systems, isManualSalePrice]);
+  }, [form, fabricStock, componentStock, systems, isManualSalePrice, restartPricing]);
 
   const recalcCost = useCallback(
     (sashes: SashFormValues[]) => {
@@ -182,6 +236,7 @@ export function useOrderEditor({ dealers, systems, fabrics, fabricStock, compone
   /** Заказ с сервера → форма (каждая створка отдельной строкой). */
   const loadOrder = useCallback(
     (order: OrderWithRelations) => {
+      stopPricing();
       setIsManualSalePrice(false);
       const sashes = normalizeSashRooms(
         (order.sashes || []).map((s) =>
@@ -227,13 +282,15 @@ export function useOrderEditor({ dealers, systems, fabrics, fabricStock, compone
         });
       }, 100);
     },
-    [form, recalcCost, requestCoefficient]
+    [form, recalcCost, requestCoefficient, stopPricing]
   );
 
   /** Замер из мобильного приложения → новый заказ. */
   const loadMeasurement = useCallback(
     (m: MeasurementWithSashes) => {
-      setIsManualSalePrice(true); // коэффициент и цена — из приложения
+      stopPricing();
+      // Цены строк — из приложения и меняются только у исправленных строк; сумма идёт за ними.
+      setIsManualSalePrice(false);
       const client = [m.clientName, m.clientPhone].filter(Boolean);
       const comment = [
         client.length ? `Клиент: ${client.join(", ")}` : null,
@@ -308,16 +365,17 @@ export function useOrderEditor({ dealers, systems, fabrics, fabricStock, compone
       });
       setResetToken((t) => t + 1);
     },
-    [form, dealers, systems, fabrics, recalcCost]
+    [form, dealers, systems, fabrics, recalcCost, stopPricing]
   );
 
   const resetNew = useCallback(() => {
+    stopPricing();
     setIsManualSalePrice(false);
     setCostDetails(null);
     lineCount.current = 1;
     form.reset(emptyOrder());
     setResetToken((t) => t + 1);
-  }, [form]);
+  }, [form, stopPricing]);
 
   /** Проверка и данные для записи: ручная сумма раскладывается по створкам, кол-во > 1 размножается. */
   const buildPayload = useCallback(
@@ -332,7 +390,7 @@ export function useOrderEditor({ dealers, systems, fabrics, fabricStock, compone
       );
       if (noCoefficient.length) {
         return {
-          error: `Створки без коэффициента (${noCoefficient.length} шт.): система не найдена в файле коэффициентов. Проверьте system_key в справочнике систем.`,
+          error: `Не рассчитана цена (${noCoefficient.length} шт.). Измените размер, чтобы рассчитать заново; если не помогло — проверьте систему и категорию ткани в справочниках.`,
         };
       }
 
@@ -375,14 +433,6 @@ export function useOrderEditor({ dealers, systems, fabrics, fabricStock, compone
     [isManualSalePrice]
   );
 
-  const cleanupSash = useCallback(
-    (index: number) => {
-      const len = form.getValues("sashes").length;
-      for (let i = index; i < len; i++) coefficientCalculator.cleanupSash(`sash-${i}`);
-    },
-    [form, coefficientCalculator]
-  );
-
   return {
     form,
     fieldArray,
@@ -396,7 +446,8 @@ export function useOrderEditor({ dealers, systems, fabrics, fabricStock, compone
     loadMeasurement,
     resetNew,
     buildPayload,
-    cleanupSash,
+    /** Цена какой-то строки ещё считается. */
+    isPricing: () => form.getValues("sashes").some((s) => s.isCalculating),
     totalOfLines: () => sumPrices(form.getValues("sashes")),
   };
 }

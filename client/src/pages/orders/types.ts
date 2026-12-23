@@ -28,6 +28,8 @@ export interface OrderSash {
   category: string | null;
   fabricName: string | null;
   componentId?: string | null;
+  /** Количество товара (комплектующей); у створок пусто. */
+  quantity?: string | null;
   room?: number | null;
   roomName?: string | null;
   coefficient?: string | null;

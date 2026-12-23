@@ -27,7 +27,10 @@ interface StockResponse {
 type Kind = "all" | "fabric" | "component";
 
 export default function StockPage() {
-  const { data, isLoading } = useQuery<StockResponse>({ queryKey: ["/api/stock"] });
+  const { data, isLoading } = useQuery<StockResponse>({
+    queryKey: ["/api/stock"],
+    refetchOnMount: "always", // цех списывает материалы с других устройств
+  });
   const [kind, setKind] = useStoredState<Kind>("stock:kind", () => "all");
   const [showZero, setShowZero] = useStoredState("stock:showZero", () => false);
   const [search, setSearch] = useState("");
@@ -55,18 +58,21 @@ export default function StockPage() {
     ];
   }, [data]);
 
-  const rows = useMemo(() => {
+  const matched = useMemo(() => {
     const q = search.trim().toLowerCase();
     return all
       .filter((r) => kind === "all" || r.kind === kind)
-      .filter((r) => showZero || Math.abs(r.stock.quantity) > 0.0005)
       .filter((r) => !q || r.name.toLowerCase().includes(q))
       .sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name, "ru"));
-  }, [all, kind, showZero, search]);
+  }, [all, kind, search]);
+  const rows = showZero ? matched : matched.filter((r) => Math.abs(r.stock.quantity) > 0.0005);
 
   const inStock = all.filter((r) => r.stock.quantity > 0.0005).length;
   const outOfStock = all.length - inStock;
-  const value = rows.reduce((s, r) => s + (r.stock.bookValue || 0), 0);
+  // Стоимость — по всем позициям, как в «Балансе»: у нулевого остатка она бывает не нулевой.
+  const sumValue = (list: typeof matched) => list.reduce((s, r) => s + (r.stock.bookValue || 0), 0);
+  const value = sumValue(matched);
+  const hiddenValue = value - sumValue(rows);
 
   return (
     <Layout title="Остатки на складе" caption="Склад">
@@ -172,6 +178,13 @@ export default function StockPage() {
             </tbody>
             {rows.length > 0 && (
               <tfoot>
+                {Math.abs(hiddenValue) >= 0.01 && (
+                  <tr>
+                    <td colSpan={6} className="ues-muted">Позиции с нулевым остатком (скрыты)</td>
+                    <td className="num ues-muted">{fmtMoney(hiddenValue)}</td>
+                    <td />
+                  </tr>
+                )}
                 <tr>
                   <td colSpan={6}>Итого</td>
                   <td className="num">{fmtMoney(value)}</td>

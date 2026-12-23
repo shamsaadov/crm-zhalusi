@@ -29,6 +29,7 @@ import { useTheme } from "@/lib/theme";
 import { isNavigationPath, sectionForPath, useNavSections, type NavItem } from "@/lib/navigation";
 import { useAccess } from "@/lib/access";
 import { currentFullPath, useRegisterTab, useWorkspaceTabs } from "@/lib/workspace-tabs";
+import { leaveDocument } from "@/lib/unsaved-guard";
 import { cn } from "@/lib/utils";
 
 interface LayoutProps {
@@ -201,6 +202,7 @@ function Header({ onToggleSidebar }: { onToggleSidebar: () => void }) {
 
 function TabsStrip() {
   const { tabs, activePath, close, closeAll, move, open } = useWorkspaceTabs();
+  const closeTab = (path: string) => (path === activePath ? leaveDocument(() => close(path)) : close(path));
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const stripRef = useRef<HTMLDivElement>(null);
 
@@ -231,7 +233,7 @@ function TabsStrip() {
             }}
             onClick={() => open(tab.path)}
             onAuxClick={(e) => {
-              if (e.button === 1) close(tab.path);
+              if (e.button === 1) closeTab(tab.path);
             }}
             data-testid={`workspace-tab-${i}`}
           >
@@ -240,7 +242,7 @@ function TabsStrip() {
               className="ues-tab-close"
               onClick={(e) => {
                 e.stopPropagation();
-                close(tab.path);
+                closeTab(tab.path);
               }}
               title="Закрыть вкладку"
               aria-label={`Закрыть «${tab.title}»`}
@@ -251,7 +253,7 @@ function TabsStrip() {
         ))}
       </div>
       {tabs.length > 1 && (
-        <button className="ues-header-btn" onClick={closeAll} title="Закрыть все вкладки">
+        <button className="ues-header-btn" onClick={() => leaveDocument(closeAll)} title="Закрыть все вкладки">
           <XCircle className="h-3.5 w-3.5" />
         </button>
       )}

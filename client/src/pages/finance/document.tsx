@@ -4,13 +4,14 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useLocation, useParams } from "wouter";
+import { useLocation, useParams, useSearch } from "wouter";
 import { Check, CheckCheck, Loader2, RotateCcw, Trash2 } from "lucide-react";
 import { Layout } from "@/components/layout";
 import { fmtDate, fmtMoney, todayKey } from "@/components/ues/report-kit";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useWorkspaceTabs, currentFullPath } from "@/lib/workspace-tabs";
+import { useUnsavedGuard } from "@/lib/unsaved-guard";
 import { cn } from "@/lib/utils";
 import {
   OPERATION_TYPE_HINTS,
@@ -108,7 +109,14 @@ const inputCls = "ues-input h-9 w-full";
 const editableCls =
   "bg-[var(--ues-primary-soft-hover)] border-[var(--ues-primary-border)] shadow-[inset_3px_0_0_var(--ues-primary)]";
 
+/** Каждому документу — своя форма: при переходе между вкладками данные не смешиваются. */
 export default function FinanceDocumentPage() {
+  const { id, kind } = useParams<{ id?: string; kind?: string }>();
+  const search = useSearch();
+  return <FinanceDocument key={id ?? `new:${kind}?${search}`} />;
+}
+
+function FinanceDocument() {
   const params = useParams<{ id?: string; kind?: string }>();
   const isNew = !params.id;
   const [, navigate] = useLocation();
@@ -136,6 +144,8 @@ export default function FinanceDocumentPage() {
   const [form, setForm] = useState<Form>(() => ({ ...EMPTY, date: todayKey() }));
   const [dirty, setDirty] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<keyof Form, string>>>({});
+  const releaseGuard = useUnsavedGuard(dirty);
+  const [here] = useState(currentFullPath);
 
   // Заполняем форму один раз на документ — поздняя загрузка справочников
   // не должна стирать то, что пользователь уже ввёл.
@@ -292,6 +302,8 @@ export default function FinanceDocumentPage() {
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ["/api/finance"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/orders"] }); // «оплачено» в журнале и документе заказа
+    queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
     queryClient.invalidateQueries({ queryKey: ["/api/reports/pnl"] });
     queryClient.invalidateQueries({ queryKey: ["/api/reports/cash-flow"] });
     queryClient.invalidateQueries({ queryKey: ["/api/reports/balance"] });
@@ -311,15 +323,16 @@ export default function FinanceDocumentPage() {
     onSuccess: ({ op, andClose }) => {
       invalidateAll();
       setDirty(false);
+      releaseGuard();
       toast({ title: isNew ? "Документ проведён" : "Изменения проведены" });
-      const here = currentFullPath();
+      const onScreen = currentFullPath() === here; // пока сохраняли, могли уйти на другую вкладку
       if (andClose) {
         close(here, { silent: true });
-        navigate(TITLES[kind].journal);
+        if (onScreen) navigate(TITLES[kind].journal);
       } else if (isNew) {
         // Вкладка «новый документ» превращается во вкладку проведённого документа.
         close(here, { silent: true });
-        navigate(`/finance/doc/${op.id}`);
+        if (onScreen) navigate(`/finance/doc/${op.id}`);
       }
     },
     onError: (e: Error) => toast({ title: "Не удалось провести", description: e.message, variant: "destructive" }),
@@ -360,14 +373,6 @@ export default function FinanceDocumentPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
-
-  // Предупреждение о несохранённых изменениях при закрытии страницы.
-  useEffect(() => {
-    if (!dirty) return;
-    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty]);
 
   const t = TITLES[kind];
   const deleted = !!existing?.isDraft;

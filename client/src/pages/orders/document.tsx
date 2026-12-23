@@ -27,6 +27,7 @@ import { useAuth } from "@/lib/auth";
 import { useAccess } from "@/lib/access";
 import { apiRequest, ApiError, queryClient } from "@/lib/queryClient";
 import { currentFullPath, useWorkspaceTabs } from "@/lib/workspace-tabs";
+import { useUnsavedGuard } from "@/lib/unsaved-guard";
 import { cn } from "@/lib/utils";
 import { ORDER_STATUSES, PRODUCTION_PRIORITIES, type Cashbox, type Dealer, type Fabric } from "@shared/schema";
 import type { OrderFormValues } from "./schemas";
@@ -72,7 +73,14 @@ const invalidateAll = () => WRITE_KEYS.forEach((k) => queryClient.invalidateQuer
 const isProductOrder = (o?: OrderWithRelations) =>
   !!o?.sashes?.length && o.sashes.every((s) => s.componentId && !s.systemId);
 
+/** Каждому заказу — своя форма: при переходе между вкладками данные не смешиваются. */
 export default function OrderDocumentPage() {
+  const { id } = useParams<{ id?: string }>();
+  const search = useSearch();
+  return <OrderDocument key={id ?? `new?${search}`} />;
+}
+
+function OrderDocument() {
   const shortage = useShortageConfirm();
   const params = useParams<{ id?: string }>();
   const id = params.id;
@@ -115,6 +123,7 @@ export default function OrderDocumentPage() {
       return res.json();
     },
     enabled: !isNew,
+    refetchOnMount: "always", // оплату и готовность могли отметить с другого устройства
   });
 
   const { data: related } = useQuery<Related>({
@@ -132,6 +141,10 @@ export default function OrderDocumentPage() {
   const editor = useOrderEditor({ dealers, systems, fabrics, fabricStock, componentStock });
   const { form, fieldArray } = editor;
   const dirty = form.formState.isDirty;
+  const releaseGuard = useUnsavedGuard(dirty);
+  const [here] = useState(currentFullPath);
+  // «Провести» нажали, пока считается цена строки: проведём, как только она посчитается.
+  const [queued, setQueued] = useState<{ andClose: boolean } | null>(null);
 
   // Заказ с сервера → форма. Пока есть непроведённые правки — их не затираем.
   const loadedAt = useRef(0);
@@ -208,15 +221,16 @@ export default function OrderDocumentPage() {
       }
       invalidateAll();
       toast({ title: "Документ записан и проведён" });
-      const here = currentFullPath();
+      releaseGuard();
+      const onScreen = currentFullPath() === here; // пока сохраняли, могли уйти на другую вкладку
       if (andClose) {
         form.reset(form.getValues());
         close(here, { silent: true });
-        navigate("/orders");
+        if (onScreen) navigate("/orders");
       } else if (isNew) {
         form.reset(form.getValues());
         close(here, { silent: true });
-        navigate(`/orders/doc/${savedId}`);
+        if (onScreen) navigate(`/orders/doc/${savedId}`);
       } else {
         loadedAt.current = 0; // перечитать строки с id и состоянием производства
         form.reset(form.getValues());
@@ -236,9 +250,13 @@ export default function OrderDocumentPage() {
   const submit = (andClose: boolean) => {
     if (!isNew && !dirty) {
       if (andClose) {
-        close(currentFullPath(), { silent: true });
+        close(here, { silent: true });
         navigate("/orders");
       }
+      return;
+    }
+    if (editor.isPricing()) {
+      setQueued({ andClose });
       return;
     }
     form.handleSubmit(
@@ -258,11 +276,18 @@ export default function OrderDocumentPage() {
     )();
   };
 
+  useEffect(() => {
+    if (!queued || editor.isPricing()) return;
+    setQueued(null);
+    submit(queued.andClose);
+  });
+
   // ---------- Действия по проведённому документу ----------
   const action = useMutation({
     mutationFn: async (fn: () => Promise<Response>) => (await fn()).json().catch(() => ({})),
     onSuccess: () => {
-      loadedAt.current = 0;
+      // Перечитать документ, но не затереть непроведённые правки (срочность меняют и при них).
+      if (!form.formState.isDirty) loadedAt.current = 0;
       invalidateAll();
     },
     onError: (e: Error) => {
@@ -270,7 +295,7 @@ export default function OrderDocumentPage() {
       toast({ title: "Не выполнено", description: err.errors?.join("\n") || e.message, variant: "destructive", duration: 8000 });
     },
   });
-  const busy = save.isPending || action.isPending;
+  const busy = save.isPending || action.isPending || !!queued;
 
   const sendToProduction = () =>
     action.mutate(() => apiRequest("POST", `/api/orders/${id}/production/send`, { priority }), {
@@ -319,12 +344,6 @@ export default function OrderDocumentPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
-  useEffect(() => {
-    if (!dirty) return;
-    const h = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", h);
-    return () => window.removeEventListener("beforeunload", h);
-  }, [dirty]);
 
   if (!isNew && error) {
     return (
@@ -341,7 +360,7 @@ export default function OrderDocumentPage() {
   const productionBlock =
     needPosted ?? (shipped ? "Заказ отгружен" : product || total === 0 ? "В заказе нет изделий для производства" : unsent === 0 ? (ready >= total ? "Все изделия готовы" : "Все изделия переданы — готовность отмечает цех") : null);
   const readyToShip = status === "Готов" || (product && status !== "Отгружен");
-  const shipBlock = needPosted ?? (shipped ? "Заказ уже отгружен" : !readyToShip ? `Сначала производство: готово ${ready} из ${total}` : null);
+  const shipBlock = needPosted ?? (shipped ? "Заказ уже отгружен" : ready < total && status === "Готов" ? `В заказе есть несделанные изделия: готово ${ready} из ${total}` : !readyToShip ? `Сначала производство: готово ${ready} из ${total}` : null);
   const receiptBlock = needPosted ?? ((order?.paymentState ?? "none") === "full" ? "Заказ оплачен полностью" : null);
 
   const workflow = isNew ? "Новый" : status;
@@ -376,7 +395,7 @@ export default function OrderDocumentPage() {
           {/* Панель действий */}
           <div className="ues-toolbar ues-doc-actions">
             <button type="button" className="ues-btn success" disabled={busy || locked} onClick={() => submit(true)} data-testid="button-post-close">
-              {save.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCheck className="h-4 w-4" />}
+              {save.isPending || queued ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCheck className="h-4 w-4" />}
               Провести и закрыть
             </button>
             <button type="button" className="ues-btn soft-success" disabled={busy || locked} onClick={() => submit(false)} data-testid="button-post">
@@ -597,6 +616,9 @@ export default function OrderDocumentPage() {
                       fmtMoney(salePrice)
                     )}
                   </strong>
+                  {editor.isManualSalePrice && !locked && Math.abs(editor.totalOfLines() - salePrice) >= 0.01 && (
+                    <span className="ues-muted text-[12px]">сумма строк {fmtMoney(editor.totalOfLines())}</span>
+                  )}
                   {!locked && !product && (
                     <button
                       type="button"
@@ -653,10 +675,7 @@ export default function OrderDocumentPage() {
                   resetToken={editor.resetToken}
                   saved={!isNew}
                   locked={locked}
-                  onRemove={(i) => {
-                    editor.cleanupSash(i);
-                    fieldArray.remove(i);
-                  }}
+                  onRemove={(i) => fieldArray.remove(i)}
                 />
               )}
 
@@ -744,7 +763,7 @@ function ProductLines({ order, componentStock }: { order: OrderWithRelations; co
     <section className="ues-erp-lines">
       <div className="ues-erp-lines-toolbar">
         <span className="ues-fieldset-title !mb-0">Товары</span>
-        <span className="ues-day-meta">заказ товара: количество — в комментарии, строки меняются только пересозданием заказа</span>
+        <span className="ues-day-meta">заказ товара: строки меняются только пересозданием заказа</span>
       </div>
       <div className="ues-table-wrap">
         <table className="ues-table">
@@ -752,6 +771,7 @@ function ProductLines({ order, componentStock }: { order: OrderWithRelations; co
             <tr>
               <th className="w-[42px]">№</th>
               <th>Номенклатура</th>
+              <th className="num w-[100px]">Кол-во</th>
               <th className="w-[80px]">Ед.</th>
             </tr>
           </thead>
@@ -762,6 +782,7 @@ function ProductLines({ order, componentStock }: { order: OrderWithRelations; co
                 <tr key={s.id}>
                   <td className="ues-muted">{i + 1}</td>
                   <td>{c?.name ?? "Комплектующая"}</td>
+                  <td className="num">{parseFloat(s.quantity || "1").toLocaleString("ru-RU")}</td>
                   <td className="ues-muted">{c?.unit || "шт"}</td>
                 </tr>
               );

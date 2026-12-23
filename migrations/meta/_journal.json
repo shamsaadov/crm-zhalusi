@@ -120,6 +120,13 @@
       "when": 1797200000000,
       "tag": "0023_system_material_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797300000000,
+      "tag": "0024_order_sash_quantity",
+      "breakpoints": true
     }
   ]
 }

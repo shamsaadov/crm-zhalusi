@@ -1,4 +1,4 @@
-import { Switch, Route, Redirect, useLocation } from "wouter";
+import { Switch, Route, Redirect, Router as LocationRouter, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -51,6 +51,7 @@ import PnlReportPage from "@/pages/reports/pnl";
 import CashFlowReportPage from "@/pages/reports/cash-flow";
 import BalanceReportPage from "@/pages/reports/balance";
 import { WorkspaceTabsProvider } from "@/lib/workspace-tabs";
+import { UnsavedGuardDialog, useGuardedLocation } from "@/lib/unsaved-guard";
 import StaffSettingsPage from "@/pages/settings/staff";
 import ShopBoardPage from "@/pages/shop";
 import { useAccess } from "@/lib/access";
@@ -273,9 +274,12 @@ function App() {
           <ReportAccessProvider>
             <TooltipProvider>
               <Toaster />
-              <WorkspaceTabsProvider>
-                <Router />
-              </WorkspaceTabsProvider>
+              <LocationRouter hook={useGuardedLocation}>
+                <WorkspaceTabsProvider>
+                  <Router />
+                </WorkspaceTabsProvider>
+              </LocationRouter>
+              <UnsavedGuardDialog />
             </TooltipProvider>
           </ReportAccessProvider>
         </AuthProvider>

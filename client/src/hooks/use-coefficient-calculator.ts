@@ -51,14 +51,7 @@ export function useCoefficientCalculator() {
     ) => {
       console.log("[CALC] calculate called with sashId:", sashId, "params:", params, "debounceMs:", debounceMs);
       
-      // Проверяем кэш
       const cacheKey = getCacheKey(params);
-      if (cacheRef.current[cacheKey]) {
-        console.log("[CALC] cache hit for", cacheKey);
-        onSuccess(cacheRef.current[cacheKey]);
-        return;
-      }
-
       const sashState = getSashState(sashId);
       console.log("[CALC] sashState:", sashState);
 
@@ -68,7 +61,9 @@ export function useCoefficientCalculator() {
         return;
       }
 
-      // Отменяем предыдущий запрос для этой створки (только если параметры изменились)
+      // Размер изменился: прежний расчёт этой створки больше не нужен. Отменяем его до
+      // проверки кэша, иначе расчёт по недописанному числу («17» вместо «178») придёт
+      // позже и затрёт верную цену, взятую из кэша.
       if (sashState.abortController) {
         console.log("[CALC] aborting previous request for", sashId);
         sashState.abortController.abort();
@@ -79,7 +74,17 @@ export function useCoefficientCalculator() {
         console.log("[CALC] clearing previous timeout for", sashId);
         clearTimeout(sashState.timeout);
       }
-      
+      sashState.timeout = null;
+      sashState.abortController = null;
+      sashState.lastParams = null;
+
+      // Такой размер уже считали — берём готовый коэффициент
+      if (cacheRef.current[cacheKey]) {
+        console.log("[CALC] cache hit for", cacheKey);
+        onSuccess(cacheRef.current[cacheKey]);
+        return;
+      }
+
       // Сохраняем текущие параметры
       sashState.lastParams = cacheKey;
 
@@ -115,16 +120,16 @@ export function useCoefficientCalculator() {
 
           const data = await response.json();
 
-          if (data.coefficient) {
-            // Сохраняем в кэш
-            cacheRef.current[cacheKey] = {
-              coefficient: data.coefficient,
-              isFallbackCategory: data.isFallbackCategory || false,
-              warning: data.warning,
-            };
+          // Без коэффициента цены нет: сообщаем об ошибке, иначе строка «считалась» бы вечно
+          if (!data.coefficient) throw new Error("Не удалось получить коэффициент");
 
-            onSuccess(cacheRef.current[cacheKey]);
-          }
+          // Сохраняем в кэш
+          cacheRef.current[cacheKey] = {
+            coefficient: data.coefficient,
+            isFallbackCategory: data.isFallbackCategory || false,
+            warning: data.warning,
+          };
+          onSuccess(cacheRef.current[cacheKey]);
         } catch (error) {
           if (error instanceof Error && error.name === "AbortError") {
             // Запрос отменен - это нормально

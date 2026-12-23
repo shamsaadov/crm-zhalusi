@@ -398,6 +398,8 @@ export const orderSashes = pgTable("order_sashes", {
   componentId: varchar("component_id").references(() => components.id, {
     onDelete: "set null",
   }), // Для заказов товара
+  // Количество товара в строке (комплектующие). Пусто = 1; у створок не заполняется.
+  quantity: decimal("quantity", { precision: 12, scale: 4 }),
   sashPrice: decimal("sash_price", { precision: 12, scale: 2 }).default("0"),
   sashCost: decimal("sash_cost", { precision: 12, scale: 2 }).default("0"),
   coefficient: decimal("coefficient", { precision: 12, scale: 2 }),

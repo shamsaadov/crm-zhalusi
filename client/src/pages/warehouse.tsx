@@ -51,7 +51,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { useInfiniteScroll } from "@/hooks/use-infinite-scroll";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { ApiError, apiRequest, queryClient } from "@/lib/queryClient";
 import {
   type WarehouseReceipt,
   type Supplier,
@@ -471,6 +471,11 @@ export default function WarehousePage() {
       toast({ title: "Успешно", description: "Остаток скорректирован" });
     },
     onError: (error: Error) => {
+      const data = error instanceof ApiError ? error.data : null;
+      if (data?.stockChanged) {
+        setAdjustmentItem((item) => item && { ...item, currentQuantity: data.currentQuantity });
+        queryClient.invalidateQueries({ queryKey: ["/api/stock"] });
+      }
       toast({
         title: "Ошибка",
         description: error.message,
