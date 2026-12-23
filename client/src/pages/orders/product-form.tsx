@@ -35,7 +35,7 @@ import type { ComponentWithStock } from "./types";
 interface ProductFormProps {
   form: UseFormReturn<ProductFormValues>;
   fieldArray: UseFieldArrayReturn<ProductFormValues, "components">;
-  dealers: (Dealer & { balance: number })[];
+  dealers: (Dealer & { balance: number; shippedBalance: number })[];
   componentStock: ComponentWithStock[];
   cashboxes: Cashbox[];
   isPending: boolean;
@@ -103,19 +103,19 @@ export function ProductForm({
                     {selectedDealer && (
                       <p
                         className={`text-sm font-medium ${
-                          selectedDealer.balance < 0
+                          selectedDealer.shippedBalance < 0
                             ? "text-red-600 dark:text-red-400"
-                            : selectedDealer.balance > 0
+                            : selectedDealer.shippedBalance > 0
                             ? "text-green-600 dark:text-green-400"
                             : "text-muted-foreground"
                         }`}
                       >
                         Долг:{" "}
-                        {selectedDealer.balance < 0
-                          ? formatCurrency(Math.abs(selectedDealer.balance))
-                          : selectedDealer.balance > 0
+                        {selectedDealer.shippedBalance < 0
+                          ? formatCurrency(Math.abs(selectedDealer.shippedBalance))
+                          : selectedDealer.shippedBalance > 0
                           ? `Переплата ${formatCurrency(
-                              selectedDealer.balance
+                              selectedDealer.shippedBalance
                             )}`
                           : "0"}
                       </p>

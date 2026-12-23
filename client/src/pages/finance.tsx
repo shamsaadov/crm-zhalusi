@@ -207,7 +207,7 @@ export default function FinancePage() {
     queryKey: ["/api/cashboxes"],
   });
 
-  const { data: dealers = [] } = useQuery<(Dealer & { balance: number })[]>({
+  const { data: dealers = [] } = useQuery<(Dealer & { balance: number; shippedBalance: number })[]>({
     queryKey: ["/api/dealers"],
   });
 
@@ -849,21 +849,21 @@ export default function FinancePage() {
                             {selectedDealer && (
                               <p
                                 className={`text-sm font-medium ${
-                                  selectedDealer.balance < 0
+                                  selectedDealer.shippedBalance < 0
                                     ? "text-red-600 dark:text-red-400"
-                                    : selectedDealer.balance > 0
+                                    : selectedDealer.shippedBalance > 0
                                     ? "text-green-600 dark:text-green-400"
                                     : "text-muted-foreground"
                                 }`}
                               >
                                 Долг:{" "}
-                                {selectedDealer.balance < 0
+                                {selectedDealer.shippedBalance < 0
                                   ? formatCurrency(
-                                      Math.abs(selectedDealer.balance)
+                                      Math.abs(selectedDealer.shippedBalance)
                                     )
-                                  : selectedDealer.balance > 0
+                                  : selectedDealer.shippedBalance > 0
                                   ? `Переплата ${formatCurrency(
-                                      selectedDealer.balance
+                                      selectedDealer.shippedBalance
                                     )}`
                                   : "0"}
                               </p>

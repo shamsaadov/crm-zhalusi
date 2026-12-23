@@ -127,7 +127,7 @@ export default function OrdersPage() {
     fetchNextPage,
   });
 
-  const { data: dealers = [] } = useQuery<(Dealer & { balance: number })[]>({
+  const { data: dealers = [] } = useQuery<(Dealer & { balance: number; shippedBalance: number })[]>({
     queryKey: ["/api/dealers"],
   });
   const { data: stockData } = useQuery<{

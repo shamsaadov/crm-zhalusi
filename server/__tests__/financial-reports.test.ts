@@ -9,6 +9,7 @@ import {
   calculateBalance,
   calculateCashFlow,
   calculateProfitAndLoss,
+  partyDebts,
   partySettlements,
   partyStatement,
   resolveOperationType,
@@ -375,4 +376,18 @@ test("корректировка остатка кассы: меняет ост�
   assert.equal(b.kpis.difference, 0);
   assert.equal(b.rows.find((r) => r.key === "cashAdjustments")!.amount, 500.5);
   assert.deepEqual(partySettlements(d, to), partySettlements(before, to));
+});
+
+test("долги для справочников и поиска совпадают со «Взаиморасчётами»", () => {
+  const d = settlementData();
+  d.operations.push(op({ type: "expense", amount: "150", date: "2026-09-20", dealerId: "d1", operationType: "Возврат покупателю" }));
+  const today = "2026-12-31";
+  const debts = partyDebts(d, today);
+  const rows = partySettlements(d, today);
+  assert.ok(rows.length > 1);
+  for (const r of rows) {
+    const x = debts.get(`${r.kind}:${r.id}`)!;
+    assert.equal(r.kind === "dealer" ? x.debt : 0 - x.debt, r.net, r.name);
+    assert.equal(x.expected, r.expected, r.name);
+  }
 });

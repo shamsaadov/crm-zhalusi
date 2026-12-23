@@ -719,29 +719,11 @@ export function createReferencesRouter(authMiddleware: AuthMiddleware): Router {
     authMiddleware,
     async (req: AuthRequest, res: Response) => {
       try {
-        const financeOps = await storage.getFinanceOperations(req.userId!, false);
-
-        // Get payments to this supplier
-        const supplierPayments = financeOps.filter(
-          (op) => op.type === "supplier_payment" && op.supplierId === req.params.id
-        );
-
-        const totalPayments = supplierPayments.reduce(
-          (sum, op) => sum + parseFloat(op.amount?.toString() || "0"),
-          0
-        );
-
-        // Get supplier opening balance
         const supplier = await storage.getSupplier(req.params.id);
-        const openingBalance = parseFloat(supplier?.openingBalance?.toString() || "0");
-
-        // Balance = opening balance - payments (negative = we owe them)
-        const balance = openingBalance - totalPayments;
-
-        res.json({
-          totalPayments,
-          balance,
-        });
+        if (!supplier || supplier.userId !== req.userId) return res.status(404).json({ message: "Поставщик не найден" });
+        const d = (await storage.getPartyDebts(req.userId!)).get(`supplier:${supplier.id}`);
+        // debt > 0 — мы должны поставщику, < 0 — заплатили вперёд
+        res.json({ totalPayments: d?.paid ?? 0, debt: d?.debt ?? 0 });
       } catch (error) {
         console.error("Supplier stats error:", error);
         res.status(500).json({ message: "Ошибка сервера" });

@@ -14,6 +14,8 @@ import {
   inArray,
 } from "drizzle-orm";
 import { db } from "./db";
+import { loadFinData } from "./reports/load";
+import { partyDebts } from "./reports/financial";
 import {
   users,
   colors,
@@ -188,7 +190,8 @@ export interface IStorage {
   deleteFabric(id: string): Promise<void>;
 
   // Dealers
-  getDealers(userId: string): Promise<(Dealer & { balance: number })[]>;
+  getDealers(userId: string): Promise<(Dealer & { balance: number; shippedBalance: number })[]>;
+  getPartyDebts(userId: string): Promise<ReturnType<typeof partyDebts>>;
   getDealer(id: string): Promise<Dealer | undefined>;
   createDealer(dealer: InsertDealer): Promise<Dealer>;
   updateDealer(
@@ -495,46 +498,23 @@ export class DatabaseStorage implements IStorage {
     await db.update(fabrics).set({ deletedAt: new Date() }).where(eq(fabrics.id, id));
   }
 
-  // Dealers with balance calculation
-  async getDealers(userId: string): Promise<(Dealer & { balance: number })[]> {
-    const dealerList = await db
-      .select()
-      .from(dealers)
-      .where(eq(dealers.userId, userId));
+  /** Долги дилеров и поставщиков на сегодня — тот же расчёт, что во «Взаиморасчётах». */
+  async getPartyDebts(userId: string) {
+    return partyDebts(await loadFinData(userId, { settlementsOnly: true }), todayDateKey());
+  }
 
-    const result = await Promise.all(
-      dealerList.map(async (dealer) => {
-        // Opening balance + orders sale price - payments received from dealer
-        const orderTotals = await db
-          .select({ total: sum(orders.salePrice) })
-          .from(orders)
-          .where(
-            and(eq(orders.dealerId, dealer.id), eq(orders.userId, userId), isNull(orders.deletedAt))
-          );
-
-        const payments = await db
-          .select({ total: sum(financeOperations.amount) })
-          .from(financeOperations)
-          .where(
-            and(
-              eq(financeOperations.dealerId, dealer.id),
-              eq(financeOperations.type, "income"),
-              eq(financeOperations.isDraft, false)
-            )
-          );
-
-        const orderTotal = parseFloat(orderTotals[0]?.total?.toString() || "0");
-        const paymentTotal = parseFloat(payments[0]?.total?.toString() || "0");
-        const opening = parseFloat(dealer.openingBalance?.toString() || "0");
-
-        // Balance = opening + orders - payments (negative means dealer owes us)
-        const balance = opening + orderTotal - paymentTotal;
-
-        return { ...dealer, balance: -balance }; // Negative because if they owe us, it's positive debt
-      })
-    );
-
-    return result;
+  // Минус — дилер должен нам. shippedBalance — по отгруженным заказам (настоящий долг),
+  // balance — вместе с заказами, которые ещё не отгружены.
+  async getDealers(userId: string): Promise<(Dealer & { balance: number; shippedBalance: number })[]> {
+    const [dealerList, debts] = await Promise.all([
+      db.select().from(dealers).where(eq(dealers.userId, userId)),
+      this.getPartyDebts(userId),
+    ]);
+    return dealerList.map((dealer) => {
+      const d = debts.get(`dealer:${dealer.id}`);
+      const debt = d?.debt ?? 0;
+      return { ...dealer, balance: 0 - Math.round((debt + (d?.expected ?? 0)) * 100) / 100, shippedBalance: 0 - debt };
+    });
   }
 
   async getDealer(id: string): Promise<Dealer | undefined> {
@@ -828,44 +808,15 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Suppliers with balance calculation
+  // Плюс — мы должны поставщику.
   async getSuppliers(
     userId: string
   ): Promise<(Supplier & { balance: number })[]> {
-    const supplierList = await db
-      .select()
-      .from(suppliers)
-      .where(eq(suppliers.userId, userId));
-
-    const result = await Promise.all(
-      supplierList.map(async (supplier) => {
-        const receipts = await db
-          .select({ total: sum(warehouseReceipts.total) })
-          .from(warehouseReceipts)
-          .where(and(eq(warehouseReceipts.supplierId, supplier.id), isNull(warehouseReceipts.deletedAt)));
-
-        const payments = await db
-          .select({ total: sum(financeOperations.amount) })
-          .from(financeOperations)
-          .where(
-            and(
-              eq(financeOperations.supplierId, supplier.id),
-              eq(financeOperations.type, "supplier_payment"),
-              eq(financeOperations.isDraft, false)
-            )
-          );
-
-        const opening = parseFloat(supplier.openingBalance?.toString() || "0");
-        const receiptTotal = parseFloat(receipts[0]?.total?.toString() || "0");
-        const paymentTotal = parseFloat(payments[0]?.total?.toString() || "0");
-
-        // Balance = opening + receipts - payments (positive means we owe them)
-        const balance = opening + receiptTotal - paymentTotal;
-
-        return { ...supplier, balance };
-      })
-    );
-
-    return result;
+    const [supplierList, debts] = await Promise.all([
+      db.select().from(suppliers).where(eq(suppliers.userId, userId)),
+      this.getPartyDebts(userId),
+    ]);
+    return supplierList.map((s) => ({ ...s, balance: debts.get(`supplier:${s.id}`)?.debt ?? 0 }));
   }
 
   async getSupplier(id: string): Promise<Supplier | undefined> {

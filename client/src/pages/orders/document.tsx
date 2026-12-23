@@ -61,7 +61,7 @@ interface Related {
   shippedAt: string | null;
 }
 
-const NO_DEALERS: (Dealer & { balance: number })[] = [];
+const NO_DEALERS: (Dealer & { balance: number; shippedBalance: number })[] = [];
 const NO_SYSTEMS: SystemWithComponents[] = [];
 const NO_FABRICS: Fabric[] = [];
 const NO_FABRIC_STOCK: FabricWithStock[] = [];
@@ -120,7 +120,7 @@ function OrderDocument() {
   const [quickDealer, setQuickDealer] = useState({ open: false, name: "", phone: "" });
   const measurementRef = useRef<string | null>(null);
 
-  const { data: dealers = NO_DEALERS } = useQuery<(Dealer & { balance: number })[]>({ queryKey: ["/api/dealers"] });
+  const { data: dealers = NO_DEALERS } = useQuery<(Dealer & { balance: number; shippedBalance: number })[]>({ queryKey: ["/api/dealers"] });
   const systemsQ = useQuery<SystemWithComponents[]>({ queryKey: ["/api/systems"] });
   const fabricsQ = useQuery<Fabric[]>({ queryKey: ["/api/fabrics"] });
   const systems = systemsQ.data ?? NO_SYSTEMS;

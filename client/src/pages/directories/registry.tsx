@@ -251,7 +251,8 @@ export const DIRECTORIES: DirectoryDef[] = [
       { header: "Телефон", cell: (r) => dash(r.phone), text: (r) => r.phone ?? "" },
       { header: "Начальный долг", num: true, cell: (r) => money(r.openingBalance) },
       // API отдаёт баланс со знаком «минус — дилер должен нам»; показываем долг положительным.
-      { header: "Долг по всем заказам", num: true, cell: (r) => (typeof r.balance === "number" ? debt(-r.balance) : "—") },
+      { header: "Долг", num: true, cell: (r) => (typeof r.shippedBalance === "number" ? debt(-r.shippedBalance) : "—") },
+      { header: "С неотгруженными", num: true, cell: (r) => (typeof r.balance === "number" ? debt(-r.balance) : "—") },
     ],
     fields: [
       { name: "fullName", label: "ФИО / наименование", type: "text", required: true },

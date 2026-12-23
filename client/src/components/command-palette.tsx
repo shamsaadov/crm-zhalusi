@@ -189,15 +189,17 @@ function DealerQuickView({
   const { data: stats, isLoading } = useQuery<{
     totalOrders: number;
     totalSales: number;
-    balance: number;
+    debt: number;
+    expected: number;
     lastOrderDate: string | null;
   }>({
     queryKey: ["/api/dealers", dealer.id, "stats"],
     queryFn: async () => {
       const res = await fetch(`/api/dealers/${dealer.id}/stats`, { credentials: "include" });
-      if (!res.ok) return { totalOrders: 0, totalSales: 0, balance: 0, lastOrderDate: null };
+      if (!res.ok) throw new Error("Не удалось загрузить данные дилера");
       return res.json();
     },
+    refetchOnMount: "always",
   });
 
   return (
@@ -244,17 +246,20 @@ function DealerQuickView({
         <div className="grid grid-cols-2 gap-4">
           <div>
             <p className="text-sm text-muted-foreground">Всего заказов</p>
-            <p className="text-xl font-semibold">{stats?.totalOrders || 0}</p>
+            <p className="text-xl font-semibold">{stats ? stats.totalOrders : "—"}</p>
           </div>
           <div>
             <p className="text-sm text-muted-foreground">Сумма продаж</p>
-            <p className="text-xl font-semibold font-mono">{formatCurrency(stats?.totalSales || 0)}</p>
+            <p className="text-xl font-semibold font-mono">{stats ? formatCurrency(stats.totalSales) : "—"}</p>
           </div>
           <div>
-            <p className="text-sm text-muted-foreground">Баланс</p>
-            <p className={`text-xl font-semibold font-mono ${(stats?.balance || 0) < 0 ? "text-red-600" : "text-green-600"}`}>
-              {formatCurrency(stats?.balance || 0)}
+            <p className="text-sm text-muted-foreground">{(stats?.debt ?? 0) < 0 ? "Заплатил вперёд" : "Должен нам"}</p>
+            <p className={`text-xl font-semibold font-mono ${(stats?.debt ?? 0) > 0 ? "text-red-600" : ""}`}>
+              {stats ? formatCurrency(Math.abs(stats.debt)) : "—"}
             </p>
+            {!!stats?.expected && (
+              <p className="text-xs text-muted-foreground">Ещё не отгружено: {formatCurrency(stats.expected)}</p>
+            )}
           </div>
           <div>
             <p className="text-sm text-muted-foreground">Последний заказ</p>
@@ -296,14 +301,15 @@ function SupplierQuickView({
   // Загружаем статистику поставщика
   const { data: stats, isLoading } = useQuery<{
     totalPayments: number;
-    balance: number;
+    debt: number;
   }>({
     queryKey: ["/api/suppliers", supplier.id, "stats"],
     queryFn: async () => {
       const res = await fetch(`/api/suppliers/${supplier.id}/stats`, { credentials: "include" });
-      if (!res.ok) return { totalPayments: 0, balance: 0 };
+      if (!res.ok) throw new Error("Не удалось загрузить данные поставщика");
       return res.json();
     },
+    refetchOnMount: "always",
   });
 
   return (
@@ -344,12 +350,12 @@ function SupplierQuickView({
         <div className="grid grid-cols-2 gap-4">
           <div>
             <p className="text-sm text-muted-foreground">Всего оплачено</p>
-            <p className="text-xl font-semibold font-mono">{formatCurrency(stats?.totalPayments || 0)}</p>
+            <p className="text-xl font-semibold font-mono">{stats ? formatCurrency(stats.totalPayments) : "—"}</p>
           </div>
           <div>
-            <p className="text-sm text-muted-foreground">Баланс</p>
-            <p className={`text-xl font-semibold font-mono ${(stats?.balance || 0) < 0 ? "text-red-600" : ""}`}>
-              {formatCurrency(stats?.balance || 0)}
+            <p className="text-sm text-muted-foreground">{(stats?.debt ?? 0) < 0 ? "Мы заплатили вперёд" : "Мы должны"}</p>
+            <p className={`text-xl font-semibold font-mono ${(stats?.debt ?? 0) > 0 ? "text-red-600" : ""}`}>
+              {stats ? formatCurrency(Math.abs(stats.debt)) : "—"}
             </p>
           </div>
         </div>

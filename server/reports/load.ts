@@ -1,5 +1,6 @@
 // Выгрузка данных пользователя для управленческих отчётов (server/reports/financial.ts).
 // Один проход по 8 таблицам с фильтром по userId — без N+1 запросов.
+// settlementsOnly — только для расчётов с контрагентами: без списаний (их десятки тысяч).
 
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "../db";
@@ -15,7 +16,7 @@ import {
 } from "@shared/schema";
 import type { FinData } from "./financial";
 
-export async function loadFinData(userId: string): Promise<FinData> {
+export async function loadFinData(userId: string, opts: { settlementsOnly?: boolean } = {}): Promise<FinData> {
   const [
     orderRows,
     opRows,
@@ -85,7 +86,7 @@ export async function loadFinData(userId: string): Promise<FinData> {
       })
       .from(warehouseReceipts)
       .where(and(eq(warehouseReceipts.userId, userId), isNull(warehouseReceipts.deletedAt))),
-    db
+    opts.settlementsOnly ? Promise.resolve([]) : db
       .select({
         id: warehouseWriteoffs.id,
         orderId: warehouseWriteoffs.orderId,

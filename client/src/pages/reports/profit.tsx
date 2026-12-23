@@ -32,7 +32,7 @@ export default function ProfitReportPage() {
     const params = new URLSearchParams();
     if (dateRange.from) params.append("from", format(dateRange.from, "yyyy-MM-dd"));
     if (dateRange.to) params.append("to", format(dateRange.to, "yyyy-MM-dd"));
-    if (statusFilter !== "all") params.append("status", statusFilter);
+    params.append("status", statusFilter);
     if (dealerFilter !== "all") params.append("dealerId", dealerFilter);
     if (search.trim()) params.append("search", search.trim());
     return params.toString();
@@ -40,6 +40,7 @@ export default function ProfitReportPage() {
 
   const { data: report, isLoading } = useQuery<ProfitReport>({
     queryKey: ["/api/reports/profit", queryString],
+    refetchOnMount: "always",
     queryFn: async () => {
       const url = queryString ? `/api/reports/profit?${queryString}` : "/api/reports/profit";
       const res = await fetch(url, { credentials: "include" });

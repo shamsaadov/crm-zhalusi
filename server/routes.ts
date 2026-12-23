@@ -348,29 +348,17 @@ export async function registerRoutes(
     async (req: AuthRequest, res: Response) => {
       try {
         const orders = await storage.getOrders(req.userId!);
-        const financeOps = await storage.getFinanceOperations(req.userId!, false);
+        const dealer = await storage.getDealer(req.params.id);
+        if (!dealer || dealer.userId !== req.userId) return res.status(404).json({ message: "Дилер не найден" });
+        const debts = (await storage.getPartyDebts(req.userId!)).get(`dealer:${dealer.id}`);
 
         const dealerOrders = orders.filter((o) => o.dealerId === req.params.id);
-        const dealerPayments = financeOps.filter(
-          (op) => op.type === "income" && op.dealerId === req.params.id
-        );
 
         const totalOrders = dealerOrders.length;
         const totalSales = dealerOrders.reduce(
           (sum, o) => sum + parseFloat(o.salePrice?.toString() || "0"),
           0
         );
-        const totalPaid = dealerPayments.reduce(
-          (sum, op) => sum + parseFloat(op.amount?.toString() || "0"),
-          0
-        );
-
-        // Get dealer opening balance
-        const dealer = await storage.getDealer(req.params.id);
-        const openingBalance = parseFloat(dealer?.openingBalance?.toString() || "0");
-
-        // Balance = payments - sales + opening balance (negative = owes us)
-        const balance = totalPaid - totalSales + openingBalance;
 
         // Find last order date
         const lastOrderDate = dealerOrders.length > 0
@@ -380,7 +368,9 @@ export async function registerRoutes(
         res.json({
           totalOrders,
           totalSales,
-          balance,
+          // debt > 0 — дилер должен нам за отгруженное, < 0 — заплатил вперёд
+          debt: debts?.debt ?? 0,
+          expected: debts?.expected ?? 0,
           lastOrderDate,
         });
       } catch (error) {
@@ -532,7 +522,8 @@ export async function registerRoutes(
             : undefined;
 
         const orderList = await storage.getOrders(req.userId!, {
-          status: status || "Отгружен", // по умолчанию считаем только отгруженные
+          // Без статуса — только отгруженные; «Все» — заказы в любом статусе.
+          status: req.query.status === "all" ? undefined : status || "Отгружен",
           dealerId,
           from,
           to,
@@ -582,48 +573,13 @@ export async function registerRoutes(
         const dealerList = await storage.getDealers(req.userId!);
         const supplierList = await storage.getSuppliers(req.userId!);
 
-        // Calculate shipped-only balance for each dealer
-        const dealersWithShipped = await Promise.all(
-          dealerList.map(async (dealer) => {
-            const shippedTotals = await db
-              .select({ total: sum(orders.salePrice) })
-              .from(orders)
-              .where(
-                and(
-                  eq(orders.dealerId, dealer.id),
-                  eq(orders.userId, req.userId!),
-                  eq(orders.status, "Отгружен"),
-                  isNull(orders.deletedAt)
-                )
-              );
-
-            const paymentTotals = await db
-              .select({ total: sum(financeOperations.amount) })
-              .from(financeOperations)
-              .where(
-                and(
-                  eq(financeOperations.dealerId, dealer.id),
-                  eq(financeOperations.type, "income"),
-                  eq(financeOperations.isDraft, false)
-                )
-              );
-
-            const opening = parseFloat(dealer.openingBalance?.toString() || "0");
-            const shippedTotal = parseFloat(shippedTotals[0]?.total?.toString() || "0");
-            const paymentTotal = parseFloat(paymentTotals[0]?.total?.toString() || "0");
-            const shippedBalance = -(opening + shippedTotal - paymentTotal);
-
-            return { ...dealer, shippedBalance };
-          })
-        );
-
         // AR = dealers who owe us (negative balance = with all orders)
         const totalAR = dealerList
           .filter((d) => d.balance < 0)
           .reduce((sum, d) => sum + Math.abs(d.balance), 0);
 
         // AR shipped only
-        const totalARShipped = dealersWithShipped
+        const totalARShipped = dealerList
           .filter((d) => d.shippedBalance < 0)
           .reduce((sum, d) => sum + Math.abs(d.shippedBalance), 0);
 
@@ -633,7 +589,7 @@ export async function registerRoutes(
           .reduce((sum, s) => sum + s.balance, 0);
 
         res.json({
-          dealers: dealersWithShipped,
+          dealers: dealerList,
           suppliers: supplierList,
           totalAR,
           totalARShipped,
@@ -832,6 +788,7 @@ export async function registerRoutes(
           allComponents,
           receipts,
           writeoffs,
+          partyDebtsNow,
         ] = await Promise.all([
           storage.getOrders(req.userId!),
           storage.getDealers(req.userId!),
@@ -839,6 +796,7 @@ export async function registerRoutes(
           storage.getComponents(req.userId!),
           storage.getWarehouseReceipts(req.userId!),
           storage.getWarehouseWriteoffs(req.userId!),
+          storage.getPartyDebts(req.userId!),
         ]);
 
         // Filter orders for the selected month
@@ -905,12 +863,9 @@ export async function registerRoutes(
           return { date, count: dailySashCounts.get(date) || 0 };
         });
 
-        // Calculate overdue payments (dealers with negative balance)
-        const overduePayments = allDealers.filter((d) => d.balance < 0);
-        const totalOverduePayments = overduePayments.reduce(
-          (sum, d) => sum + Math.abs(d.balance),
-          0
-        );
+        // Долги покупателей за отгруженные заказы (вместе с розницей) — как во «Взаиморасчётах».
+        const debtors = Array.from(partyDebtsNow).filter(([key, d]) => key.startsWith("dealer:") && d.debt > 0);
+        const totalDebt = Math.round(debtors.reduce((sum, [, d]) => sum + d.debt * 100, 0)) / 100;
 
         // Calculate stock levels and find low stock items
         const receiptItems: {
@@ -1045,9 +1000,9 @@ export async function registerRoutes(
             sold: soldSashesCount,
           },
           dailySashes,
-          overduePayments: {
-            totalAmount: totalOverduePayments,
-            count: overduePayments.length,
+          customerDebts: {
+            totalAmount: totalDebt,
+            count: debtors.length,
           },
           overdueOrders: overdueOrdersList,
           period: {

@@ -55,7 +55,7 @@ const sumPrices = (sashes: { sashPrice?: string; quantity?: string }[]) =>
   sashes.reduce((sum, s) => sum + parseFloat(s?.sashPrice || "0") * parseFloat(s?.quantity || "1"), 0);
 
 interface Catalogs {
-  dealers: (Dealer & { balance: number })[];
+  dealers: (Dealer & { balance: number; shippedBalance: number })[];
   systems: SystemWithComponents[];
   fabrics: Fabric[];
   fabricStock: FabricWithStock[];

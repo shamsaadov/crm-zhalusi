@@ -892,6 +892,22 @@ export function partySettlements(data: FinData, today: string) {
   return rows;
 }
 
+/**
+ * Долги контрагентов одним расчётом для всех экранов (справочники, поиск, сводка) — те же
+ * цифры, что во «Взаиморасчётах». debt > 0: дилер должен нам / мы должны поставщику;
+ * expected — заказы дилера, которые ещё не отгружены. Ключ — «dealer:id» / «supplier:id».
+ */
+export function partyDebts(data: FinData, today: string) {
+  const out = new Map<string, { debt: number; expected: number; paid: number }>();
+  collectLedgers(data, today).forEach((l, key) => {
+    const debt = l.opening + l.moves.reduce((s, m) => s + m.delta, 0);
+    const expected = l.pending.reduce((s, o) => s + o.amount, 0);
+    const paid = -l.moves.reduce((s, m) => s + (m.type === "payment" ? m.delta : 0), 0);
+    out.set(key, { debt: rub(debt), expected: rub(expected), paid: rub(paid) });
+  });
+  return out;
+}
+
 /** Расчёты с контрагентом по датам: на начало, движения с нарастающим долгом, на конец. */
 export function partyStatement(
   data: FinData,

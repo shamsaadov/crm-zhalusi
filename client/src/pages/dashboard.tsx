@@ -86,7 +86,7 @@ type DashboardData = {
     date: string;
     count: number;
   }[];
-  overduePayments: {
+  customerDebts: {
     totalAmount: number;
     count: number;
   };
@@ -355,10 +355,10 @@ export default function DashboardPage() {
       },
       {
         id: "overduePayments" as const,
-        title: "Просроченные оплаты",
-        value: formatCurrency(data.overduePayments.totalAmount),
-        hint: `${data.overduePayments.count} дилеров`,
-        tone: data.overduePayments.totalAmount > 0 ? "warning" : "default",
+        title: "Должны покупатели",
+        value: formatCurrency(data.customerDebts.totalAmount),
+        hint: `За отгруженные заказы · должников: ${data.customerDebts.count}`,
+        tone: data.customerDebts.totalAmount > 0 ? "warning" : "default",
       },
       {
         id: "sashesCreated" as const,
@@ -506,7 +506,7 @@ export default function DashboardPage() {
         { id: "salesMonth", label: "Продажи за месяц", kind: "kpi" },
         { id: "lowStock", label: "Остатки ниже минимума", kind: "kpi" },
         { id: "overdueOrders", label: "Просроченные заказы", kind: "kpi" },
-        { id: "overduePayments", label: "Просроченные оплаты", kind: "kpi" },
+        { id: "overduePayments", label: "Должны покупатели", kind: "kpi" },
       ],
     },
     {

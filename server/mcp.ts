@@ -8,7 +8,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "./db";
 import { mcpTokens } from "@shared/schema";
 import { loadFinData } from "./reports/load";
-import { calculateProfitAndLoss, dealerSettlements, rub } from "./reports/financial";
+import { calculateProfitAndLoss, dealerSettlements, partyStatement, rub, supplierSettlements } from "./reports/financial";
 
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -318,6 +318,49 @@ const TOOLS: Tool[] = [
         .filter((d) => d.balance !== 0)
         .sort((a, b) => b.balance - a.balance)
         .map((d) => ({ dealer: d.name, charged: rub(d.charged), paid: rub(d.paid), debt: rub(d.balance) }));
+    },
+  },
+  {
+    name: "crm_supplier_debts",
+    title: "Долги поставщикам",
+    description:
+      "Сколько мы должны поставщикам на сегодня — те же цифры, что в «Финансы → Взаиморасчёты»: начальный долг, поступления, оплаты и остаток (больше нуля — должны мы, меньше нуля — заплатили вперёд). С параметром supplier — ещё и все поступления и оплаты по датам, для сверки.",
+    inputSchema: {
+      type: "object",
+      properties: { supplier: { type: "string", description: "Часть названия поставщика — показать движения по датам" } },
+    },
+    run: async (u, a) => {
+      const today = moscowToday();
+      const data = await loadFinData(u, { settlementsOnly: true });
+      const search = typeof a.supplier === "string" ? a.supplier.trim().toLowerCase() : "";
+      const list = supplierSettlements(data, today)
+        .filter((s) => (search ? s.name.toLowerCase().includes(search) : s.balance !== 0))
+        .sort((x, y) => y.balance - x.balance);
+      return {
+        asOf: today,
+        weOweTotal: rub(list.reduce((sum, s) => sum + Math.max(s.balance, 0), 0)),
+        suppliers: list.map((s) => {
+          const st = partyStatement(data, "supplier", s.id, {}, today);
+          return {
+            supplier: s.name,
+            openingDebt: st?.totals.opening ?? 0,
+            charged: rub(s.charged),
+            paid: rub(s.paid),
+            debt: rub(s.balance),
+            ...(search
+              ? {
+                  moves: st?.rows.map((m) => ({
+                    date: m.date,
+                    what: m.type === "receipt" ? "Поступление" : m.type === "payment" ? "Оплата поставщику" : "Возврат от поставщика",
+                    note: m.note,
+                    change: rub(Math.round((m.increase - m.decrease) * 100)),
+                    debtAfter: m.closing,
+                  })),
+                }
+              : {}),
+          };
+        }),
+      };
     },
   },
 ];
