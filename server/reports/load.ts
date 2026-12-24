@@ -14,7 +14,7 @@ import {
   warehouseReceipts,
   warehouseWriteoffs,
 } from "@shared/schema";
-import type { FinData } from "./financial";
+import { dropStocktakeDebts, type FinData } from "./financial";
 
 export async function loadFinData(userId: string, opts: { settlementsOnly?: boolean } = {}): Promise<FinData> {
   const [
@@ -110,7 +110,7 @@ export async function loadFinData(userId: string, opts: { settlementsOnly?: bool
     suppliers: supplierRows,
     cashboxes: cashboxRows,
     expenseTypes: expenseTypeRows,
-    receipts: receiptRows,
+    receipts: dropStocktakeDebts(receiptRows, supplierRows),
     writeoffs: writeoffRows,
   };
 }

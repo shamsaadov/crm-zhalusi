@@ -9,25 +9,15 @@ import { Link, useLocation } from "wouter";
 import { ChevronDown, Plus, Printer, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useAuth } from "@/lib/auth";
-import { rublesInWords } from "@/lib/money-words";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Layout } from "@/components/layout";
 import { fmtDate, fmtMoney, periodPreset } from "@/components/ues/report-kit";
 import { useStoredState } from "@/lib/report-query";
 import { cn } from "@/lib/utils";
+import { ReceiptDialog, counterparty, dateTime, type EnrichedOperation } from "./receipt";
 import { resolveOperationType } from "@shared/finance";
 import { CASH_ADJUSTMENT_TYPE, EXPENSE_OPERATION_TYPES, INCOME_OPERATION_TYPES, type Cashbox, type FinanceOperation } from "@shared/schema";
 
 export type CashDocKind = "income" | "expense" | "transfer" | "all";
-
-interface EnrichedOperation extends FinanceOperation {
-  dealer?: { fullName: string } | null;
-  supplier?: { name: string } | null;
-  cashbox?: { name: string } | null;
-  fromCashbox?: { name: string } | null;
-  toCashbox?: { name: string } | null;
-  expenseType?: { name: string; operationType: string | null } | null;
-}
 
 const KIND_CONFIG: Record<
   CashDocKind,
@@ -67,10 +57,6 @@ export function docCode(op: Pick<FinanceOperation, "type" | "operationType">) {
   return op.type === "income" ? "ПКО" : op.type === "transfer" ? "ПД" : "РКО";
 }
 
-function counterparty(op: EnrichedOperation) {
-  return op.dealer?.fullName ?? op.supplier?.name ?? null;
-}
-
 interface JournalFilters {
   from: string;
   to: string;
@@ -86,67 +72,6 @@ const PERIOD_PRESETS = [
   { key: "quarter", label: "Квартал" },
   { key: "year", label: "Год" },
 ] as const;
-
-const timeFmt = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
-const localKey = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-
-/** «30.11.2026, 16:51» — время показываем, только если документ создан в тот же день, что и датирован. */
-function dateTime(op: EnrichedOperation) {
-  const created = op.createdAt ? new Date(op.createdAt) : null;
-  if (!created || Number.isNaN(created.getTime()) || localKey(created) !== op.date) return fmtDate(op.date);
-  return `${fmtDate(op.date)}, ${timeFmt.format(created)}`;
-}
-
-const escapeHtml = (v: string) =>
-  v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-
-const RECEIPT_TITLE: Record<string, string> = {
-  income: "Приходный кассовый ордер",
-  transfer: "Перемещение денег",
-};
-
-/** Чек денежного документа (печатная форма в духе кассового чека, ширина 80 мм). */
-function receiptHtml(op: EnrichedOperation, operationType: string, author: string) {
-  const amount = parseFloat(op.amount);
-  const title = RECEIPT_TITLE[op.type] ?? "Расходный кассовый ордер";
-  const party = counterparty(op);
-  const lines: [string, string][] = [["Дата", dateTime(op)]];
-  if (op.type === "transfer") {
-    lines.push(["Из кассы", op.fromCashbox?.name ?? "—"], ["В кассу", op.toCashbox?.name ?? "—"]);
-  } else {
-    lines.push(["Касса", op.cashbox?.name ?? "—"]);
-    if (party) lines.push([op.type === "income" ? "Принято от" : "Выдано", party]);
-    lines.push(["Вид операции", operationType]);
-    if (op.expenseType?.name && op.expenseType.name !== operationType) lines.push(["Статья", op.expenseType.name]);
-  }
-  if (op.comment) lines.push(["Основание", op.comment]);
-  const row = ([k, v]: [string, string]) => `<div class="r"><span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b></div>`;
-  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
-<style>
-@page{size:80mm auto;margin:4mm}
-*{box-sizing:border-box}body{margin:0;padding:14px 16px;font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;color:#111;background:#fff}
-.c{text-align:center}.t{font-weight:700;font-size:14px;text-transform:uppercase;letter-spacing:.02em}
-.m{color:#555;font-size:12px}.hr{border-top:1px dashed #999;margin:10px 0}
-.r{display:flex;justify-content:space-between;gap:12px;margin:3px 0}.r span{color:#555;white-space:nowrap}.r b{font-weight:600;text-align:right;word-break:break-word}
-.sum{display:flex;justify-content:space-between;align-items:baseline;font-size:18px;font-weight:800;margin:4px 0}
-.w{font-size:12px;color:#333}.s{margin-top:22px;display:flex;justify-content:space-between;gap:12px;font-size:12px;color:#555}
-.s i{flex:1;border-bottom:1px solid #999;margin-left:8px}
-${op.isDraft ? ".x{color:#b42318;font-weight:700;text-align:center;margin-bottom:6px}" : ""}
-</style></head><body>
-${op.isDraft ? '<div class="x">ПОМЕЧЕН НА УДАЛЕНИЕ</div>' : ""}
-<div class="c t">${escapeHtml(title)}</div>
-<div class="c m">${escapeHtml(author)}</div>
-<div class="hr"></div>
-${lines.map(row).join("")}
-<div class="hr"></div>
-<div class="sum"><span>ИТОГО</span><span>${escapeHtml(fmtMoney(amount))} ₽</span></div>
-<div class="w">${escapeHtml(rublesInWords(amount))}</div>
-<div class="hr"></div>
-<div class="s"><span>Кассир</span><i></i></div>
-<div class="s"><span>${op.type === "income" ? "Сдал" : op.type === "transfer" ? "Принял" : "Получил"}</span><i></i></div>
-</body></html>`;
-}
 
 export function FinanceJournal({ kind }: { kind: CashDocKind }) {
   const cfg = KIND_CONFIG[kind];
@@ -267,7 +192,6 @@ export function FinanceJournal({ kind }: { kind: CashDocKind }) {
 
   const selectedRow = rows.find((r) => r.op.id === selected) ?? null;
   const [receiptOpen, setReceiptOpen] = useState(false);
-  const receiptRef = useRef<HTMLIFrameElement>(null);
 
   return (
     <Layout
@@ -303,7 +227,7 @@ export function FinanceJournal({ kind }: { kind: CashDocKind }) {
             className="ues-btn"
             onClick={() => setReceiptOpen(true)}
             disabled={!selectedRow || selectedRow.operationType === CASH_ADJUSTMENT_TYPE}
-            title={selectedRow ? "Чек выбранного документа" : "Выделите документ в списке"}
+            title={selectedRow ? "Квитанция или чек выбранного документа" : "Выделите документ в списке"}
             data-testid="button-print-receipt"
           >
             <Printer className="h-4 w-4" />
@@ -525,30 +449,9 @@ export function FinanceJournal({ kind }: { kind: CashDocKind }) {
         </div>
       </div>
 
-      <Dialog open={receiptOpen && !!selectedRow} onOpenChange={setReceiptOpen}>
-        <DialogContent className="max-w-[420px] p-0">
-          <DialogHeader className="px-5 pt-5">
-            <DialogTitle>Чек</DialogTitle>
-          </DialogHeader>
-          {selectedRow && (
-            <iframe
-              ref={receiptRef}
-              title="Чек"
-              className="mx-5 h-[460px] w-[calc(100%-40px)] rounded-[10px] border border-[var(--ues-border)] bg-white"
-              srcDoc={receiptHtml(selectedRow.op, selectedRow.operationType, author)}
-            />
-          )}
-          <DialogFooter className="px-5 pb-5">
-            <button type="button" className="ues-btn" onClick={() => setReceiptOpen(false)}>
-              Закрыть
-            </button>
-            <button type="button" className="ues-btn primary" onClick={() => receiptRef.current?.contentWindow?.print()} data-testid="button-receipt-print">
-              <Printer className="h-4 w-4" />
-              Печатать
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {selectedRow && (
+        <ReceiptDialog op={selectedRow.op} operationType={selectedRow.operationType} open={receiptOpen} onOpenChange={setReceiptOpen} />
+      )}
     </Layout>
   );
 }

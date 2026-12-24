@@ -715,6 +715,23 @@ export function dealerSettlements(data: FinData, asOf: string, ctx = makeCtx(dat
   return Array.from(map.values());
 }
 
+/** «(инвентаризация)» в справочнике поставщиков — не поставщик, а способ оприходовать излишки. */
+const isStocktakeSupplier = (name: string | null | undefined) =>
+  /^[\s(]*инвентаризация[\s)]*$/i.test(name ?? "");
+
+/**
+ * Приходы от «(инвентаризации)» считаем оприходованием без поставщика: товар на складе есть,
+ * долга за него нет. Сами документы не меняются.
+ */
+export function dropStocktakeDebts<R extends Pick<FinReceipt, "supplierId">>(
+  receipts: R[],
+  suppliers: Pick<FinNamed, "id" | "name">[]
+): R[] {
+  const ids = new Set(suppliers.filter((s) => isStocktakeSupplier(s.name)).map((s) => s.id));
+  if (!ids.size) return receipts;
+  return receipts.map((r) => (r.supplierId && ids.has(r.supplierId) ? { ...r, supplierId: null } : r));
+}
+
 /** Расчёты с поставщиками на дату: > 0 — мы должны, < 0 — аванс поставщику. */
 export function supplierSettlements(data: FinData, asOf: string, ctx = makeCtx(data)) {
   const map = new Map<string, Settlement>();

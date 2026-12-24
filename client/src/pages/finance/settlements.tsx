@@ -1,4 +1,5 @@
-// Взаиморасчёты как в УЭС: вкладки «Нам должны / Мы должны / Ожидаемые отгрузки»,
+// Взаиморасчёты как в УЭС: вкладки «Все / Нам должны / Мы должны / Ожидаемые отгрузки»,
+// «Мы должны» — только поставщики, авансы дилеров видны во «Все»;
 // срок долга и давность оплаты, щелчок по контрагенту — его расчёты по датам.
 
 import { useMemo, useState } from "react";
@@ -21,7 +22,7 @@ interface Party {
   lastPaymentDays: number | null;
 }
 
-type Tab = "receivables" | "payables" | "expected";
+type Tab = "all" | "receivables" | "payables" | "expected";
 type SortKey = "name" | "net" | "age" | "lastPayment" | "projected" | "expected";
 interface Sort {
   key: SortKey;
@@ -29,6 +30,7 @@ interface Sort {
 }
 
 const TABS: { key: Tab; label: string }[] = [
+  { key: "all", label: "Все" },
   { key: "receivables", label: "Нам должны" },
   { key: "payables", label: "Мы должны" },
   { key: "expected", label: "Ожидаемые отгрузки" },
@@ -73,18 +75,26 @@ function DebtAge({ party }: { party: Party }) {
 export default function SettlementsPage() {
   const [, navigate] = useLocation();
   const [tab, setTab] = useStoredState<Tab>("settlements-tab", () => "receivables");
-  const [sort, setSort] = useStoredState<Sort>("settlements-sort", () => DEFAULT_SORT);
+  const [savedSort, setSort] = useStoredState<Sort>("settlements-sort", () => DEFAULT_SORT);
   const [search, setSearch] = useState("");
   const { data, error, isLoading } = useReport<{ parties: Party[] }>("/api/reports/settlements", {});
 
   // На вкладке «Мы должны» долг показываем положительным: это сумма нашего долга.
-  const sign = tab === "payables" ? -1 : 1;
+  const payables = tab === "payables";
+  const sign = payables ? -1 : 1;
+  // У поставщиков нет ожидаемых отгрузок: эти колонки скрыты, сортируем по самому долгу.
+  const hidden = (key: SortKey) => payables && (key === "projected" || key === "expected");
+  const sort: Sort = hidden(savedSort.key) ? { key: "net", desc: savedSort.desc } : savedSort;
+  const columns = payables ? 4 : 6;
 
   const inTab = useMemo(
     () =>
-      (data?.parties ?? []).filter((p) =>
-        tab === "receivables" ? p.net > EPS : tab === "payables" ? p.net < -EPS : p.expected > EPS
-      ),
+      (data?.parties ?? []).filter((p) => {
+        if (tab === "receivables") return p.net > EPS;
+        if (tab === "payables") return p.kind === "supplier" && p.net < -EPS;
+        if (tab === "expected") return p.expected > EPS;
+        return Math.abs(p.net) > EPS || p.expected > EPS;
+      }),
     [data, tab]
   );
 
@@ -98,7 +108,7 @@ export default function SettlementsPage() {
       // Infinity − Infinity даёт NaN: такие строки считаем равными.
       return (diff || 0) * dir || a.name.localeCompare(b.name, "ru");
     });
-  }, [inTab, search, sort]);
+  }, [inTab, search, sort.key, sort.desc]);
 
   const totals = useMemo(
     () =>
@@ -111,7 +121,7 @@ export default function SettlementsPage() {
 
   const open = (p: Party) => navigate(`/finance/settlements/${p.kind}/${p.id}`);
   const pickColumn = (key: SortKey) =>
-    setSort((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: key !== "name" }));
+    setSort(sort.key === key ? { key, desc: !sort.desc } : { key, desc: key !== "name" });
 
   const SortHead = ({ k, label, left }: { k: SortKey; label: string; left?: boolean }) => (
     <th className={left ? undefined : "num"} aria-sort={sort.key === k ? (sort.desc ? "descending" : "ascending") : "none"}>
@@ -129,14 +139,14 @@ export default function SettlementsPage() {
       wide
       actions={
         <span className="text-[13px] text-[var(--ues-muted)]">
-          {tab === "payables" ? "Поставщикам — наш долг, дилерам — их аванс" : "Минус — заплатили вперёд"}
+          {payables ? "Наш долг поставщикам" : tab === "all" ? "Плюс — нам должны, минус — мы должны" : "Минус — заплатили вперёд"}
         </span>
       }
     >
       <div className="space-y-3">
         <KpiCards
-          items={[
-            { label: tab === "payables" ? "Мы должны" : tab === "receivables" ? "Нам должны" : "Текущий долг", value: amount(totals.net) },
+          items={payables ? [{ label: "Мы должны поставщикам", value: amount(totals.net) }] : [
+            { label: tab === "receivables" ? "Нам должны" : "Текущий долг", value: amount(totals.net) },
             { label: "Долг с учётом отгрузок", value: amount(totals.projected) },
             { label: "Ожидаемые отгрузки", value: amount(totals.expected) },
           ]}
@@ -165,7 +175,7 @@ export default function SettlementsPage() {
                 setSort({ key, desc: key !== "name" });
               }}
             >
-              {SORT_OPTIONS.map((o) => (
+              {SORT_OPTIONS.filter((o) => !hidden(o.key)).map((o) => (
                 <option key={o.key} value={o.key}>
                   {o.label}
                 </option>
@@ -176,8 +186,8 @@ export default function SettlementsPage() {
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ues-muted)]" />
             <input
               className="ues-input w-[260px] !pl-8"
-              placeholder="Поиск клиента"
-              aria-label="Поиск клиента"
+              placeholder="Поиск контрагента"
+              aria-label="Поиск контрагента"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -197,21 +207,21 @@ export default function SettlementsPage() {
                 <SortHead k="net" label="Текущий долг" />
                 <SortHead k="age" label="Срок долга" />
                 <SortHead k="lastPayment" label="Последняя оплата" />
-                <SortHead k="projected" label="Долг с учётом отгрузок" />
-                <SortHead k="expected" label="Ожидаемые отгрузки" />
+                {!payables && <SortHead k="projected" label="Долг с учётом отгрузок" />}
+                {!payables && <SortHead k="expected" label="Ожидаемые отгрузки" />}
               </tr>
             </thead>
             <tbody>
               {isLoading && (
                 <tr>
-                  <td colSpan={6} className="ues-muted py-6 text-center">
+                  <td colSpan={columns} className="ues-muted py-6 text-center">
                     Загрузка…
                   </td>
                 </tr>
               )}
               {!isLoading && rows.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="ues-muted py-6 text-center">
+                  <td colSpan={columns} className="ues-muted py-6 text-center">
                     Контрагенты не найдены. Измените поиск или вкладку.
                   </td>
                 </tr>
@@ -222,7 +232,11 @@ export default function SettlementsPage() {
                     <button type="button" className="ues-party-link" onClick={() => open(p)}>
                       {p.name}
                     </button>
-                    {tab === "payables" && <span className="ues-muted ml-2 text-[12px]">{p.kind === "dealer" ? "аванс дилера" : "поставщик"}</span>}
+                    {tab === "all" && (p.kind === "supplier" || p.net < -EPS) && (
+                      <span className="ues-muted ml-2 text-[12px]">
+                        {p.kind === "dealer" ? "аванс дилера" : p.net > EPS ? "аванс поставщику" : "поставщик"}
+                      </span>
+                    )}
                     {tab === "receivables" && p.kind === "supplier" && <span className="ues-muted ml-2 text-[12px]">аванс поставщику</span>}
                   </td>
                   <td className={cn("num", p.net * sign < -EPS && "ues-neg")}>{amount(p.net * sign)}</td>
@@ -232,8 +246,8 @@ export default function SettlementsPage() {
                   <td className="num ues-muted">
                     {p.lastPaymentDays == null ? "—" : p.lastPaymentDays === 0 ? "сегодня" : `${p.lastPaymentDays} дн. назад`}
                   </td>
-                  <td className={cn("num", p.projected * sign < -EPS && "ues-neg")}>{amount(p.projected * sign)}</td>
-                  <td className="num">{amount(p.expected)}</td>
+                  {!payables && <td className={cn("num", p.projected < -EPS && "ues-neg")}>{amount(p.projected)}</td>}
+                  {!payables && <td className="num">{amount(p.expected)}</td>}
                 </tr>
               ))}
             </tbody>

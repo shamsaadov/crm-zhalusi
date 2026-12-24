@@ -9,6 +9,7 @@ import {
   calculateBalance,
   calculateCashFlow,
   calculateProfitAndLoss,
+  dropStocktakeDebts,
   partyDebts,
   partySettlements,
   partyStatement,
@@ -390,4 +391,23 @@ test("долги для справочников и поиска совпада�
     assert.equal(r.kind === "dealer" ? x.debt : 0 - x.debt, r.net, r.name);
     assert.equal(x.expected, r.expected, r.name);
   }
+});
+
+test("«(инвентаризация)» — не поставщик: долга нет, товар на складе и баланс сходятся", () => {
+  const today = "2026-12-31";
+  const before = scenario();
+  const d = scenario();
+  d.suppliers.push({ id: "inv", name: "(инвентаризация)", openingBalance: "0" });
+  d.receipts.push({ id: "r-inv", date: "2026-04-11", supplierId: "inv", total: "35300" });
+  d.receipts = dropStocktakeDebts(d.receipts, d.suppliers);
+
+  assert.deepEqual(partySettlements(d, today), partySettlements(before, today));
+  assert.equal(partyDebts(d, today).get("supplier:inv")!.debt, 0);
+  const b = calculateBalance(d, today);
+  const b0 = calculateBalance(before, today);
+  const row = (x: typeof b, key: string) => x.rows.find((r) => r.key === key)!.amount ?? 0;
+  assert.equal(b.kpis.difference, 0);
+  assert.equal(row(b, "payables"), row(b0, "payables"));
+  assert.equal(row(b, "inventory") - row(b0, "inventory"), 35300);
+  assert.equal(row(b, "stockAdjustments") - row(b0, "stockAdjustments"), 35300);
 });

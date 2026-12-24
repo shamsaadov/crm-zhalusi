@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation, useParams, useSearch } from "wouter";
-import { Check, CheckCheck, Loader2, RotateCcw, Trash2 } from "lucide-react";
+import { Check, CheckCheck, Loader2, Printer, RotateCcw, Trash2 } from "lucide-react";
 import { Layout } from "@/components/layout";
 import { fmtDate, fmtMoney, todayKey } from "@/components/ues/report-kit";
 import { useToast } from "@/hooks/use-toast";
@@ -21,6 +21,7 @@ import {
 import {
   EXPENSE_OPERATION_TYPES,
   INCOME_OPERATION_TYPES,
+  CASH_ADJUSTMENT_TYPE,
   type Cashbox,
   type Dealer,
   type ExpenseType,
@@ -28,6 +29,7 @@ import {
   type Supplier,
 } from "@shared/schema";
 import { docCode } from "./journal";
+import { ReceiptDialog, type EnrichedOperation } from "./receipt";
 
 type Kind = "income" | "expense" | "transfer";
 
@@ -143,6 +145,7 @@ function FinanceDocument() {
 
   const [form, setForm] = useState<Form>(() => ({ ...EMPTY, date: todayKey() }));
   const [dirty, setDirty] = useState(false);
+  const [receiptOpen, setReceiptOpen] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<keyof Form, string>>>({});
   const releaseGuard = useUnsavedGuard(dirty);
   const [here] = useState(currentFullPath);
@@ -374,6 +377,21 @@ function FinanceDocument() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  // Печатаем проведённый документ: названия берём из справочников.
+  const printable = useMemo<EnrichedOperation | null>(() => {
+    if (!existing) return null;
+    const byId = <T extends { id: string }>(list: T[], id: string | null) => list.find((x) => x.id === id) ?? null;
+    return {
+      ...existing,
+      dealer: byId(dealers, existing.dealerId),
+      supplier: byId(suppliers, existing.supplierId),
+      cashbox: byId(cashboxes, existing.cashboxId),
+      fromCashbox: byId(cashboxes, existing.fromCashboxId),
+      toCashbox: byId(cashboxes, existing.toCashboxId),
+      expenseType: byId(expenseTypes, existing.expenseTypeId),
+    };
+  }, [existing, dealers, suppliers, cashboxes, expenseTypes]);
+
   const t = TITLES[kind];
   const deleted = !!existing?.isDraft;
   const title = isNew
@@ -454,6 +472,19 @@ function FinanceDocument() {
             {!isNew && existing && (
               <>
                 <span className="ues-toolbar-sep" />
+                {existing.operationType !== CASH_ADJUSTMENT_TYPE && (
+                  <button
+                    type="button"
+                    className="ues-btn"
+                    onClick={() => setReceiptOpen(true)}
+                    disabled={busy || dirty}
+                    title={dirty ? "Сначала проведите изменения" : undefined}
+                    data-testid="button-print-receipt"
+                  >
+                    <Printer className="h-4 w-4" />
+                    Печать
+                  </button>
+                )}
                 {deleted ? (
                   <button type="button" className="ues-btn" onClick={() => restore.mutate()} disabled={busy}>
                     <RotateCcw className="h-4 w-4" />
@@ -652,6 +683,14 @@ function FinanceDocument() {
             />
           </section>
         </div>
+      )}
+      {printable && (
+        <ReceiptDialog
+          op={printable}
+          operationType={printable.type === "transfer" ? "" : resolveOperationType(printable, printable.expenseType)}
+          open={receiptOpen}
+          onOpenChange={setReceiptOpen}
+        />
       )}
     </Layout>
   );
